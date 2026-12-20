@@ -1,0 +1,23 @@
+{
+  "package_code": "security_gate_workflow",
+  "name": "Security Approval Gate Workflow",
+  "pack_type": "workflow_pack",
+  "version": "1.0.0",
+  "description": "Reusable visual workflow with an explicit human security approval gate.",
+  "author": "DevStudio",
+  "workflow": {
+    "name": "Security Approval Gate",
+    "description": "Pause for a security decision before completing a governed change.",
+    "definition": {
+      "nodes": [
+        {"id": "start", "type": "start", "name": "Change submitted", "config": {}},
+        {"id": "security_gate", "type": "human_approval", "name": "Security approval", "config": {"approver": "security"}},
+        {"id": "end", "type": "end", "name": "Gate completed", "config": {}}
+      ],
+      "edges": [
+        {"id": "submit_to_gate", "source": "start", "target": "security_gate"},
+        {"id": "gate_to_end", "source": "security_gate", "target": "end"}
+      ]
+    }
+  }
+}

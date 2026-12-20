@@ -1,0 +1,67 @@
+{
+  "package_code": "external_diff_guard",
+  "name": "External Diff Security Guard",
+  "pack_type": "skill_pack",
+  "version": "1.0.0",
+  "author": "DevStudio Community Example",
+  "description": "Signed external code skill pack checking diffs for SQL interpolation and hardcoded secrets.",
+  "source_url": "local://docs/plugin_publishing_example",
+  "skills": [
+    {
+      "skill_code": "external_diff_guard_scan",
+      "name": "External Diff Guard Scan",
+      "description": "Scans PR diff text for hardcoded credentials and SQL interpolation.",
+      "version": "1.0.0",
+      "execution_type": "code",
+      "permissions": [
+        "safe",
+        "project-read"
+      ],
+      "entrypoint": "run.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "diff": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "diff"
+        ]
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "alert_count": {
+            "type": "integer"
+          },
+          "passed": {
+            "type": "boolean"
+          },
+          "alerts": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "alert_count",
+          "passed",
+          "alerts"
+        ]
+      },
+      "test_cases": [
+        {
+          "name": "clean diff passes",
+          "inputs": {
+            "diff": "+def add(a, b): return a + b"
+          },
+          "expected_keys": [
+            "alert_count",
+            "passed",
+            "alerts"
+          ]
+        }
+      ]
+    }
+  ],
+  "signature_sha256": "715e03c9bf8e923e66ec53287a4554b9dc185e489fa49db04eb4e42aa6e9b104"
+}

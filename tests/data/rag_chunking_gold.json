@@ -1,0 +1,102 @@
+{
+  "name": "DevStudio governed RAG chunking gold set",
+  "description": "Markdown, Python, Java, and deployment evidence with source- and keyword-level retrieval expectations.",
+  "documents": [
+    {
+      "source_path": "docs/rag-architecture.md",
+      "doc_type": "markdown",
+      "allowed_principals": ["*"],
+      "metadata": {"domain": "architecture", "language": "en"},
+      "content": "# Architecture\nThe governed retrieval architecture separates ingestion, indexing, authorization, and evaluation so every answer can be audited.\n\n## RAG Pipeline\nThe ingestion pipeline hashes source content, splits type-aware parent sections, embeds every child chunk, and stores provenance metadata.\n\n### Hybrid Retrieval\nHybrid retrieval computes Okapi BM25 over bilingual terms and cosine similarity over dense embeddings. Reciprocal Rank Fusion combines the independent BM25 ranking and dense vector ranking with rank constant sixty.\n\n### Reranking\nThe optional LLM reranker rescores the leading RRF candidates. Invalid JSON, provider timeouts, and model errors activate the deterministic rrf_fallback path without exposing unauthorized chunks.\n\n## ACL Governance\nDocument ACLs allow public wildcard access or an intersection between the actor, delegated principals, and allowed_principals. Filtering happens before ranking so a restricted chunk cannot leak through reranking.\n\n## Versioning\nIncremental indexing skips an unchanged SHA-256 content hash. Modified content increments the version, expires the previous document with valid_to, and leaves historical chunks available only when include_expired_versions is requested."
+    },
+    {
+      "source_path": "src/rag_pipeline.py",
+      "doc_type": "python",
+      "allowed_principals": ["*"],
+      "metadata": {"domain": "retrieval", "language": "python"},
+      "content": "\"\"\"Reference implementation for governed hybrid retrieval.\"\"\"\n\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass Ranking:\n    chunk_id: str\n    score: float\n\n\nclass HybridRetriever:\n    \"\"\"Fuse lexical and embedding evidence without external services.\"\"\"\n\n    def reciprocal_fusion(self, bm25_rank: int, vector_rank: int) -> float:\n        \"\"\"Compute weighted RRF fusion from one-based rankings.\"\"\"\n        rank_constant = 60\n        lexical_weight = 1.0\n        vector_weight = 1.0\n        return lexical_weight / (rank_constant + bm25_rank) + vector_weight / (rank_constant + vector_rank)\n\n    def retrieve(self, query: str, candidate_limit: int = 20) -> list[Ranking]:\n        \"\"\"Build a bounded candidate pool before optional reranking.\"\"\"\n        normalized_query = query.casefold().strip()\n        return self._rank_candidates(normalized_query, candidate_limit)\n\n\nclass AccessGate:\n    \"\"\"Apply document-level authorization before candidates are scored.\"\"\"\n\n    def permits(self, allowed_principals: set[str], actor: str, delegated: set[str]) -> bool:\n        \"\"\"Accept a wildcard or a nonempty principal intersection.\"\"\"\n        if \"*\" in allowed_principals:\n            return True\n        return bool(allowed_principals.intersection({actor, *delegated}))\n\n\ndef expiration_filter(include_history: bool) -> str:\n    \"\"\"Return the SQL predicate used for current-only retrieval.\"\"\"\n    return \"1 = 1\" if include_history else \"is_current = 1 AND valid_to IS NULL\""
+    }
+  ,{
+      "source_path": "src/RetrievalService.java",
+      "doc_type": "java",
+      "allowed_principals": ["*"],
+      "metadata": {"domain": "retrieval", "language": "java"},
+      "content": "package devstudio.rag;\n\nimport java.util.List;\nimport java.util.Set;\n\n/** Java facade for governed retrieval and version administration. */\npublic class RetrievalService {\n    private final CandidateRepository repository;\n\n    public RetrievalService(CandidateRepository repository) {\n        this.repository = repository;\n    }\n\n    public List<Chunk> hybridSearch(String rawQuery, Principal principal) {\n        /* Sanitize the query before lexical parsing and vector candidate selection. */\n        String sanitizedQuery = rawQuery.strip();\n        List<Chunk> lexicalCandidates = repository.bm25(sanitizedQuery);\n        List<Chunk> vectorCandidates = repository.nearestNeighbors(sanitizedQuery);\n        return reciprocalRankFusion(lexicalCandidates, vectorCandidates);\n    }\n\n    public boolean permitsAcl(Set<String> allowed, Principal principal) {\n        /* Reject a principal when no delegated identity intersects the document ACL. */\n        if (allowed.contains(\"*\")) {\n            return true;\n        }\n        return principal.identities().stream().anyMatch(allowed::contains);\n    }\n\n    public DocumentVersion expireVersion(DocumentVersion previous) {\n        /* Set valid_to before installing the next current document version. */\n        previous.markExpiredNow();\n        return previous.nextVersion();\n    }\n}\n"
+    },
+    {
+      "source_path": "deploy/production-runbook.txt",
+      "doc_type": "text",
+      "allowed_principals": ["*"],
+      "metadata": {"domain": "deployment", "environment": "production"},
+      "content": "The pgvector migration rollback command is `psql \"$DATABASE_URL\" -f migrations/down/004_rag_vector.sql`; pause ingestion before running it and verify the schema restore marker.\n\nThe canary readiness probe must return HTTP 200 from `/health/ready` for three consecutive checks before traffic cutover. Confirm database connectivity, embedding dimensions, and the current collection count at the same gate.\n\nAn interrupted embedding backfill resumes from the durable checkpoint in `rag_backfill_checkpoint`; never restart at offset zero unless the checksum differs. Record the final checkpoint sequence in the deployment ledger.\n\nA retrieval latency incident uses the purple pager escalation path. Capture BM25 candidate counts, vector latency histograms, and reranker fallback ratios before scaling the read replicas.\n\n中文部署规范要求先检查向量维度和访问控制，再开放检索流量。回滚时保留审计日志，并记录操作者与变更单号。"
+    }
+  ],
+  "queries": [
+    {
+      "name": "rrf_architecture",
+      "query": "How does Reciprocal Rank Fusion combine BM25 and dense vector rankings with rank constant sixty?",
+      "expected_sources": ["docs/rag-architecture.md"],
+      "expected_keywords": ["Reciprocal Rank Fusion", "BM25", "dense vector"]
+    },
+    {
+      "name": "reranker_failure_policy",
+      "query": "What happens when the LLM reranker returns invalid JSON or a provider timeout?",
+      "expected_sources": ["docs/rag-architecture.md"],
+      "expected_keywords": ["rrf_fallback", "Invalid JSON"]
+    },
+    {
+      "name": "version_expiration",
+      "query": "How does modified content increment the version and expire the previous document with valid_to?",
+      "expected_sources": ["docs/rag-architecture.md"],
+      "expected_keywords": ["valid_to", "SHA-256"]
+    },
+    {
+      "name": "python_fusion_method",
+      "query": "Which Python method computes weighted RRF fusion using bm25_rank and vector_rank?",
+      "expected_sources": ["src/rag_pipeline.py"],
+      "expected_keywords": ["reciprocal_fusion", "rank_constant"]
+    },
+    {
+      "name": "python_acl_intersection",
+      "query": "How does the Python AccessGate permits method evaluate delegated principal intersection?",
+      "expected_sources": ["src/rag_pipeline.py"],
+      "expected_keywords": ["AccessGate", "allowed_principals"]
+    },
+    {
+      "name": "java_hybrid_search",
+      "query": "Where does the Java hybridSearch method sanitize rawQuery before nearestNeighbors candidate selection?",
+      "expected_sources": ["src/RetrievalService.java"],
+      "expected_keywords": ["hybridSearch", "sanitizedQuery"]
+    },
+    {
+      "name": "java_acl_guard",
+      "query": "Which Java permitsAcl method checks allowed identities against Principal identities?",
+      "expected_sources": ["src/RetrievalService.java"],
+      "expected_keywords": ["permitsAcl", "identities"]
+    },
+    {
+      "name": "pgvector_rollback",
+      "query": "What is the pgvector migration rollback command and why must ingestion pause?",
+      "expected_sources": ["deploy/production-runbook.txt"],
+      "expected_keywords": ["rollback", "pause ingestion"]
+    },
+    {
+      "name": "canary_readiness_gate",
+      "query": "Which readiness probe requires three consecutive HTTP 200 checks before traffic cutover?",
+      "expected_sources": ["deploy/production-runbook.txt"],
+      "expected_keywords": ["readiness probe", "traffic cutover"]
+    },
+    {
+      "name": "backfill_checkpoint_resume",
+      "query": "How does an interrupted embedding backfill resume from the durable checkpoint?",
+      "expected_sources": ["deploy/production-runbook.txt"],
+      "expected_keywords": ["rag_backfill_checkpoint", "offset zero"]
+    },
+    {
+      "name": "chinese_deployment_acl",
+      "query": "中文部署规范开放检索流量之前需要检查什么？",
+      "expected_sources": ["deploy/production-runbook.txt"],
+      "expected_keywords": ["向量维度", "访问控制"]
+    }
+  ]
+}

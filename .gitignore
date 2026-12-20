@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+/data/
+*.db
+*.db-shm
+*.db-wal
+.env
+*.egg-info/
+web/node_modules/
+web/dist/
+*.tsbuildinfo
+.DS_Store
+*:Zone.Identifier

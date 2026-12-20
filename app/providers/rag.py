@@ -1,0 +1,798 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from app.config import get_settings
+from app.persistence.db import Database, from_json, get_db, new_id, to_json, utc_now_iso
+from app.providers.chunking import chunk_document, detect_doc_type
+
+
+_SKIPPED_DIRECTORIES = {".git", ".venv", "node_modules", "dist", "__pycache__"}
+_SUPPORTED_SUFFIXES = {
+    ".md",
+    ".markdown",
+    ".py",
+    ".java",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".txt",
+    ".log",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".conf",
+    ".xml",
+    ".html",
+    ".css",
+    ".sql",
+    ".sh",
+    ".bash",
+    ".properties",
+    ".gradle",
+}
+_SUPPORTED_NAMES = {"dockerfile", "makefile", "readme", "license", "jenkinsfile"}
+
+
+def _terms(text: str) -> list[str]:
+    terms = re.findall(
+        r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+|[\u3400-\u9fff]",
+        text,
+    )
+    normalized = [term.casefold() for term in terms]
+    features = list(normalized)
+    features.extend(f"{left}\u0001{right}" for left, right in zip(normalized, normalized[1:]))
+    return features
+
+
+def local_hash_embedding(text: str, dim: int = 128) -> list[float]:
+    if dim <= 0:
+        raise ValueError("dim must be positive")
+    vector = [0.0] * dim
+    terms = _terms(text)
+    for index, feature in enumerate(terms):
+        digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
+        bucket = int.from_bytes(digest, "big") % dim
+        is_bigram = index >= (len(terms) + 1) // 2
+        vector[bucket] += 1.15 if is_bigram else 1.0
+    norm = math.sqrt(sum(value * value for value in vector))
+    if norm:
+        vector = [value / norm for value in vector]
+    return vector
+
+
+def embed_text(text: str, dim: int | None = None) -> list[float]:
+    settings = get_settings()
+    embedding_dim = dim or settings.embedding_dim
+    if not settings.embedding_api_key:
+        return local_hash_embedding(text, embedding_dim)
+    try:
+        with httpx.Client(timeout=settings.llm_timeout_seconds) as client:
+            response = client.post(
+                settings.embedding_base_url.rstrip("/") + "/embeddings",
+                headers={
+                    "Authorization": f"Bearer {settings.embedding_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={"model": settings.embedding_model, "input": text},
+            )
+            response.raise_for_status()
+            values = response.json()["data"][0]["embedding"]
+            vector = [float(value) for value in values]
+            if not vector or not all(math.isfinite(value) for value in vector):
+                raise ValueError("Embedding API returned an invalid vector")
+            return vector
+    except Exception:
+        return local_hash_embedding(text, embedding_dim)
+
+
+def _normalized_principals(principals: list[str] | None) -> list[str]:
+    normalized = sorted({str(item).strip() for item in (principals or ["*"]) if str(item).strip()})
+    if not normalized:
+        return ["*"]
+    return ["*"] if "*" in normalized else normalized
+
+
+def _acl_allows(allowed: list[str], actor: str, principals: list[str] | None) -> bool:
+    if "*" in allowed:
+        return True
+    identity = {actor, *(principals or [])}
+    return bool(set(allowed) & identity)
+
+
+def _cosine(left: list[float], right: list[float]) -> float:
+    if not left or not right or len(left) != len(right):
+        return 0.0
+    left_norm = math.sqrt(sum(value * value for value in left))
+    right_norm = math.sqrt(sum(value * value for value in right))
+    if not left_norm or not right_norm:
+        return 0.0
+    return max(0.0, min(1.0, sum(a * b for a, b in zip(left, right)) / (left_norm * right_norm)))
+
+
+class RagService:
+    def __init__(self, db: Database | None = None, llm_provider: Any | None = None) -> None:
+        self.db = db or get_db()
+        self.llm_provider = llm_provider
+        self.settings = get_settings()
+        self.pgvector_store: Any | None = None
+        if self.settings.pgvector_dsn:
+            try:
+                from app.persistence.pgvector_store import PgVectorStore
+
+                store = PgVectorStore(self.settings.pgvector_dsn, self.settings.embedding_dim)
+                store.ensure_schema()
+                self.pgvector_store = store
+            except Exception:
+                self.pgvector_store = None
+
+    def ingest_document(
+        self,
+        collection: str,
+        source_path: str,
+        content: str,
+        doc_type: str | None = None,
+        allowed_principals: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        principals = _normalized_principals(allowed_principals)
+        current = self.db.fetchone(
+            "SELECT * FROM rag_documents WHERE collection = ? AND source_path = ? AND is_current = 1",
+            (collection, source_path),
+        )
+        if (
+            current
+            and current["content_hash"] == content_hash
+            and _normalized_principals(from_json(current["allowed_principals_json"], ["*"])) == principals
+        ):
+            return {
+                "status": "skipped",
+                "document_id": current["id"],
+                "version": int(current["version"]),
+                "chunks_created": 0,
+            }
+
+        version_row = self.db.fetchone(
+            "SELECT MAX(version) AS max_version FROM rag_documents WHERE collection = ? AND source_path = ?",
+            (collection, source_path),
+        )
+        version = int((version_row or {}).get("max_version") or 0) + 1
+        document_id = new_id("doc")
+        now = utc_now_iso()
+        resolved_type = detect_doc_type(source_path, doc_type)
+        specs = chunk_document(
+            content,
+            source_path,
+            doc_type=resolved_type,
+            max_tokens=self.settings.rag_chunk_max_tokens,
+            overlap_tokens=self.settings.rag_chunk_overlap_tokens,
+        )
+        embeddings = [embed_text(spec.content, self.settings.embedding_dim) for spec in specs]
+        chunk_ids = [new_id("chk") for _ in specs]
+        parent_ids: dict[int, str] = {}
+        for spec, chunk_id in zip(specs, chunk_ids):
+            parent_ids.setdefault(int(spec.metadata["parent_index"]), chunk_id)
+
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE rag_documents
+                SET is_current = 0, valid_to = ?
+                WHERE collection = ? AND source_path = ? AND is_current = 1
+                """,
+                (now, collection, source_path),
+            )
+            conn.execute(
+                """
+                UPDATE rag_chunks
+                SET is_current = 0
+                WHERE collection = ? AND source_path = ? AND is_current = 1
+                """,
+                (collection, source_path),
+            )
+            conn.execute(
+                """
+                INSERT INTO rag_documents (
+                    id, collection, source_path, doc_type, version, is_current, content_hash,
+                    content, allowed_principals_json, metadata_json, valid_from, valid_to, created_at
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, NULL, ?)
+                """,
+                (
+                    document_id,
+                    collection,
+                    source_path,
+                    resolved_type,
+                    version,
+                    content_hash,
+                    content,
+                    to_json(principals),
+                    to_json(metadata or {}),
+                    now,
+                    now,
+                ),
+            )
+            for spec, chunk_id, embedding in zip(specs, chunk_ids, embeddings):
+                chunk_metadata = {**(metadata or {}), **spec.metadata}
+                conn.execute(
+                    """
+                    INSERT INTO rag_chunks (
+                        id, document_id, collection, source_path, chunk_index, parent_chunk_id,
+                        content, parent_context, token_count, embedding_json, metadata_json,
+                        is_current, allowed_principals_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (
+                        chunk_id,
+                        document_id,
+                        collection,
+                        source_path,
+                        spec.chunk_index,
+                        parent_ids[int(spec.metadata["parent_index"])],
+                        spec.content,
+                        spec.parent_context,
+                        spec.token_count,
+                        to_json(embedding),
+                        to_json(chunk_metadata),
+                        to_json(principals),
+                        now,
+                    ),
+                )
+
+        if self.pgvector_store is not None:
+            mirror_chunks = [
+                {
+                    "id": chunk_id,
+                    "chunk_index": spec.chunk_index,
+                    "parent_chunk_id": parent_ids[int(spec.metadata["parent_index"])],
+                    "content": spec.content,
+                    "parent_context": spec.parent_context,
+                    "token_count": spec.token_count,
+                    "embedding": embedding,
+                    "metadata": {**(metadata or {}), **spec.metadata},
+                    "allowed_principals": principals,
+                    "version": version,
+                }
+                for spec, chunk_id, embedding in zip(specs, chunk_ids, embeddings)
+            ]
+            try:
+                self.pgvector_store.upsert_chunks(collection, document_id, source_path, mirror_chunks)
+            except Exception:
+                pass
+
+        return {
+            "status": "ingested",
+            "document_id": document_id,
+            "version": version,
+            "chunks_created": len(specs),
+            "content_hash": content_hash,
+            "source_path": source_path,
+        }
+
+    def ingest_directory(
+        self,
+        collection: str,
+        directory_path: str,
+        allowed_principals: list[str] | None = None,
+    ) -> dict[str, Any]:
+        root = Path(directory_path).resolve()
+        if not root.is_dir():
+            raise FileNotFoundError(f"Directory does not exist: {directory_path}")
+        results: list[dict[str, Any]] = []
+        binary_files = 0
+        unsupported_files = 0
+        for path in sorted(root.rglob("*")):
+            if any(part in _SKIPPED_DIRECTORIES for part in path.relative_to(root).parts):
+                continue
+            if not path.is_file():
+                continue
+            if path.suffix.lower() not in _SUPPORTED_SUFFIXES and path.name.lower() not in _SUPPORTED_NAMES:
+                unsupported_files += 1
+                continue
+            try:
+                raw = path.read_bytes()
+                if b"\x00" in raw:
+                    binary_files += 1
+                    continue
+                content = raw.decode("utf-8")
+            except (UnicodeDecodeError, OSError):
+                binary_files += 1
+                continue
+            result = self.ingest_document(
+                collection=collection,
+                source_path=path.relative_to(root).as_posix(),
+                content=content,
+                allowed_principals=allowed_principals,
+                metadata={"directory_root": str(root)},
+            )
+            results.append(result)
+        return {
+            "status": "completed",
+            "collection": collection,
+            "documents_ingested": sum(item["status"] == "ingested" for item in results),
+            "documents_skipped": sum(item["status"] == "skipped" for item in results),
+            "chunks_created": sum(item["chunks_created"] for item in results),
+            "binary_files_skipped": binary_files,
+            "unsupported_files_skipped": unsupported_files,
+            "results": results,
+        }
+
+    def list_documents(
+        self,
+        collection: str | None = None,
+        actor: str = "*",
+        principals: list[str] | None = None,
+        include_history: bool = False,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if collection is not None:
+            clauses.append("d.collection = ?")
+            params.append(collection)
+        if not include_history:
+            clauses.append("d.is_current = 1")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.db.fetchall(
+            f"""
+            SELECT d.*, (
+                SELECT COUNT(*) FROM rag_chunks c WHERE c.document_id = d.id
+            ) AS chunk_count
+            FROM rag_documents d
+            {where}
+            ORDER BY d.collection, d.source_path, d.version DESC
+            """,
+            tuple(params),
+        )
+        documents = []
+        for row in rows:
+            allowed = from_json(row["allowed_principals_json"], ["*"])
+            if not _acl_allows(allowed, actor, principals):
+                continue
+            row["allowed_principals"] = allowed
+            row["metadata"] = from_json(row["metadata_json"], {})
+            row["is_current"] = bool(row["is_current"])
+            documents.append(row)
+        return documents
+
+    def list_collections(self) -> list[dict[str, Any]]:
+        rows = self.db.fetchall(
+            """
+            SELECT collection,
+                   SUM(CASE WHEN is_current = 1 THEN 1 ELSE 0 END) AS document_count,
+                   COUNT(*) AS version_count
+            FROM rag_documents
+            GROUP BY collection
+            ORDER BY collection
+            """
+        )
+        for row in rows:
+            chunk_row = self.db.fetchone(
+                "SELECT COUNT(*) AS count FROM rag_chunks WHERE collection = ? AND is_current = 1",
+                (row["collection"],),
+            )
+            row["document_count"] = int(row["document_count"] or 0)
+            row["version_count"] = int(row["version_count"] or 0)
+            row["chunk_count"] = int((chunk_row or {}).get("count") or 0)
+        return rows
+
+    def delete_collection(self, collection: str) -> int:
+        deleted = self.db.execute("DELETE FROM rag_documents WHERE collection = ?", (collection,))
+        self.db.execute("DELETE FROM rag_gold_sets WHERE collection = ?", (collection,))
+        if self.pgvector_store is not None:
+            try:
+                self.pgvector_store.delete_collection(collection)
+            except Exception:
+                pass
+        return deleted
+
+    def search(
+        self,
+        collection: str,
+        query: str,
+        top_k: int = 5,
+        actor: str = "*",
+        principals: list[str] | None = None,
+        use_rerank: bool | None = None,
+        include_expired_versions: bool = False,
+    ) -> dict[str, Any]:
+        if top_k <= 0:
+            raise ValueError("top_k must be positive")
+        rerank_requested = use_rerank is True or (
+            use_rerank is None and self.settings.rag_reranker.lower() == "llm"
+        )
+        candidate_count = max(top_k, min(100, top_k * 4)) if rerank_requested else top_k
+        backend = "sqlite"
+        if self.pgvector_store is not None:
+            try:
+                dimension = int(getattr(self.pgvector_store, "embedding_dim", self.settings.embedding_dim))
+                results = self.pgvector_store.hybrid_search(
+                    collection=collection,
+                    query=query,
+                    query_embedding=embed_text(query, dimension),
+                    top_k=candidate_count,
+                    principals=sorted({actor, *(principals or [])}),
+                    include_expired_versions=include_expired_versions,
+                )
+                results = [self._normalize_result(result) for result in results]
+                backend = "pgvector"
+            except Exception:
+                results = self._sqlite_search(
+                    collection,
+                    query,
+                    candidate_count,
+                    actor,
+                    principals,
+                    include_expired_versions,
+                )
+                backend = "sqlite"
+        else:
+            results = self._sqlite_search(
+                collection,
+                query,
+                candidate_count,
+                actor,
+                principals,
+                include_expired_versions,
+            )
+
+        reranker_used = "none"
+        if rerank_requested:
+            results, reranker_used = self._rerank(query, results)
+        return {
+            "query": query,
+            "collection": collection,
+            "backend": backend,
+            "reranker_used": reranker_used,
+            "results": results[:top_k],
+        }
+
+    def _sqlite_search(
+        self,
+        collection: str,
+        query: str,
+        top_k: int,
+        actor: str,
+        principals: list[str] | None,
+        include_expired_versions: bool,
+    ) -> list[dict[str, Any]]:
+        current_clause = "" if include_expired_versions else "AND c.is_current = 1 AND d.is_current = 1"
+        rows = self.db.fetchall(
+            f"""
+            SELECT c.*, d.version, d.allowed_principals_json AS document_acl_json
+            FROM rag_chunks c
+            JOIN rag_documents d ON d.id = c.document_id
+            WHERE c.collection = ? {current_clause}
+            """,
+            (collection,),
+        )
+        visible = []
+        for row in rows:
+            allowed = from_json(row["document_acl_json"], ["*"])
+            if _acl_allows(allowed, actor, principals):
+                visible.append(row)
+        if not visible:
+            return []
+
+        tokenized = [_terms(row["content"]) for row in visible]
+        query_terms = _terms(query)
+        query_counts = Counter(query_terms)
+        document_frequencies: Counter[str] = Counter()
+        for terms in tokenized:
+            document_frequencies.update(set(terms))
+        average_length = sum(len(terms) for terms in tokenized) / max(1, len(tokenized))
+        total_documents = len(visible)
+        bm25_scores: list[float] = []
+        for terms in tokenized:
+            counts = Counter(terms)
+            length = len(terms)
+            score = 0.0
+            for term, query_frequency in query_counts.items():
+                frequency = counts.get(term, 0)
+                if not frequency:
+                    continue
+                df = document_frequencies[term]
+                inverse_document_frequency = math.log(1 + (total_documents - df + 0.5) / (df + 0.5))
+                denominator = frequency + 1.5 * (1 - 0.75 + 0.75 * length / max(1.0, average_length))
+                score += inverse_document_frequency * (frequency * 2.5 / denominator) * (1 + math.log(query_frequency))
+            bm25_scores.append(score)
+
+        stored_vectors = [from_json(row["embedding_json"], []) for row in visible]
+        dimension = next((len(vector) for vector in stored_vectors if vector), self.settings.embedding_dim)
+        query_vector = embed_text(query, dimension)
+        query_term_set = set(query_terms)
+        semantic_scores = []
+        for terms, vector in zip(tokenized, stored_vectors):
+            dense_similarity = _cosine(query_vector, vector)
+            overlap = len(query_term_set & set(terms)) / max(1, len(query_term_set))
+            semantic_scores.append(0.8 * dense_similarity + 0.2 * overlap)
+
+        bm25_order = sorted(range(len(visible)), key=lambda i: (-bm25_scores[i], visible[i]["id"]))
+        semantic_order = sorted(range(len(visible)), key=lambda i: (-semantic_scores[i], visible[i]["id"]))
+        bm25_ranks = {index: rank for rank, index in enumerate(bm25_order, 1)}
+        semantic_ranks = {index: rank for rank, index in enumerate(semantic_order, 1)}
+        results = []
+        for index, row in enumerate(visible):
+            rrf_score = 1 / (60 + bm25_ranks[index]) + 1 / (60 + semantic_ranks[index])
+            result = self._normalize_result(
+                {
+                    **row,
+                    "chunk_id": row["id"],
+                    "bm25_score": bm25_scores[index],
+                    "semantic_score": semantic_scores[index],
+                    "rrf_score": rrf_score,
+                }
+            )
+            results.append(result)
+        results.sort(key=lambda item: (-item["rrf_score"], item["chunk_id"]))
+        if query_terms:
+            results = [item for item in results if item["bm25_score"] > 0 or item["semantic_score"] > 0]
+        return results[:top_k]
+
+    def _normalize_result(self, result: dict[str, Any]) -> dict[str, Any]:
+        metadata = result.get("metadata")
+        if metadata is None:
+            metadata = from_json(result.get("metadata_json"), {})
+        rrf_score = float(result.get("rrf_score") or 0.0)
+        return {
+            "chunk_id": result.get("chunk_id") or result.get("id"),
+            "document_id": result["document_id"],
+            "source_path": result["source_path"],
+            "content": result["content"],
+            "parent_context": result.get("parent_context") or "",
+            "score": float(result.get("score") if result.get("score") is not None else rrf_score),
+            "bm25_score": float(result.get("bm25_score") or 0.0),
+            "semantic_score": float(result.get("semantic_score") or 0.0),
+            "rrf_score": rrf_score,
+            "rerank_score": result.get("rerank_score"),
+            "metadata": metadata or {},
+            "version": int(result.get("version") or 1),
+        }
+
+    def _rerank(self, query: str, candidates: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str]:
+        if not candidates:
+            return candidates, "llm" if self.llm_provider is not None else "rrf_fallback"
+        fallback = [dict(item, rerank_score=None) for item in candidates]
+        try:
+            if self.llm_provider is None:
+                raise RuntimeError("No LLM provider configured")
+            prompt = "Query: " + query + "\nCandidates:\n" + "\n".join(
+                f"[CHUNK:{item['chunk_id']}]\n{item['content'][:2500]}" for item in candidates
+            )
+            response = self.llm_provider.complete("reranker", prompt)
+            raw = response.get("content") if isinstance(response, dict) else response
+            if not isinstance(raw, str):
+                raise ValueError("Reranker returned no text")
+            parsed = self._parse_rerank_json(raw)
+            if isinstance(parsed, dict):
+                parsed = parsed.get("results") or parsed.get("ranking") or parsed.get("items")
+            if not isinstance(parsed, list) or not parsed:
+                raise ValueError("Reranker returned an invalid ranking")
+            by_id = {item["chunk_id"]: item for item in candidates}
+            scores: dict[str, float] = {}
+            for entry in parsed:
+                if not isinstance(entry, dict) or entry.get("chunk_id") not in by_id:
+                    raise ValueError("Reranker returned an unknown chunk")
+                score = float(entry["score"])
+                if not math.isfinite(score) or entry["chunk_id"] in scores:
+                    raise ValueError("Reranker returned an invalid score")
+                scores[entry["chunk_id"]] = score
+            reranked = []
+            for item in candidates:
+                updated = dict(item)
+                if item["chunk_id"] in scores:
+                    updated["rerank_score"] = scores[item["chunk_id"]]
+                    updated["score"] = scores[item["chunk_id"]]
+                else:
+                    updated["rerank_score"] = None
+                reranked.append(updated)
+            reranked.sort(
+                key=lambda item: (
+                    item["rerank_score"] is None,
+                    -(item["rerank_score"] or 0.0),
+                    -item["rrf_score"],
+                    item["chunk_id"],
+                )
+            )
+            return reranked, "llm"
+        except Exception:
+            return fallback, "rrf_fallback"
+
+    @staticmethod
+    def _parse_rerank_json(raw: str) -> Any:
+        text = raw.strip()
+        fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL | re.IGNORECASE)
+        if fence:
+            text = fence.group(1)
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            starts = [index for index in (text.find("["), text.find("{")) if index >= 0]
+            if not starts:
+                raise
+            value, _ = json.JSONDecoder().raw_decode(text[min(starts) :])
+            return value
+
+    def create_gold_set(
+        self,
+        name: str,
+        collection: str = "default",
+        query: str = "",
+        expected_chunk_ids: list[str] | None = None,
+        expected_sources: list[str] | None = None,
+        expected_keywords: list[str] | None = None,
+        notes: str = "",
+    ) -> dict[str, Any]:
+        gold_id = new_id("gold")
+        now = utc_now_iso()
+        self.db.execute(
+            """
+            INSERT INTO rag_gold_sets (
+                id, name, collection, query, expected_chunk_ids_json, expected_sources_json,
+                expected_keywords_json, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                gold_id,
+                name,
+                collection,
+                query,
+                to_json(expected_chunk_ids or []),
+                to_json(expected_sources or []),
+                to_json(expected_keywords or []),
+                notes,
+                now,
+                now,
+            ),
+        )
+        return self._format_gold(self.db.fetchone("SELECT * FROM rag_gold_sets WHERE id = ?", (gold_id,)))
+
+    def list_gold_sets(self, collection: str | None = None) -> list[dict[str, Any]]:
+        if collection is None:
+            rows = self.db.fetchall("SELECT * FROM rag_gold_sets ORDER BY created_at, name")
+        else:
+            rows = self.db.fetchall(
+                "SELECT * FROM rag_gold_sets WHERE collection = ? ORDER BY created_at, name",
+                (collection,),
+            )
+        return [self._format_gold(row) for row in rows]
+
+    @staticmethod
+    def _format_gold(row: dict[str, Any] | None) -> dict[str, Any]:
+        if row is None:
+            return {}
+        return {
+            **row,
+            "expected_chunk_ids": from_json(row["expected_chunk_ids_json"], []),
+            "expected_sources": from_json(row["expected_sources_json"], []),
+            "expected_keywords": from_json(row["expected_keywords_json"], []),
+        }
+
+    def delete_gold_set(self, gold_id: str) -> int:
+        return self.db.execute("DELETE FROM rag_gold_sets WHERE id = ?", (gold_id,))
+
+    def load_default_gold_set(self, collection: str = "gold_chunking") -> dict[str, Any]:
+        path = self.settings.project_root / "tests" / "data" / "rag_chunking_gold.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        ingest_results = []
+        for document in data.get("documents", []):
+            ingest_results.append(
+                self.ingest_document(
+                    collection=collection,
+                    source_path=document["source_path"],
+                    content=document["content"],
+                    doc_type=document.get("doc_type"),
+                    allowed_principals=document.get("allowed_principals"),
+                    metadata=document.get("metadata"),
+                )
+            )
+        self.db.execute("DELETE FROM rag_gold_sets WHERE collection = ?", (collection,))
+        gold_sets = [
+            self.create_gold_set(
+                name=item["name"],
+                collection=collection,
+                query=item["query"],
+                expected_chunk_ids=item.get("expected_chunk_ids"),
+                expected_sources=item.get("expected_sources"),
+                expected_keywords=item.get("expected_keywords"),
+                notes=item.get("notes", ""),
+            )
+            for item in data.get("queries", [])
+        ]
+        return {
+            "collection": collection,
+            "documents": ingest_results,
+            "documents_ingested": sum(item["status"] == "ingested" for item in ingest_results),
+            "gold_sets": gold_sets,
+            "gold_set_ids": [item["id"] for item in gold_sets],
+            "queries_created": len(gold_sets),
+        }
+
+    def evaluate_gold_sets(
+        self,
+        collection: str,
+        top_k: int = 3,
+        gold_set_ids: list[str] | None = None,
+        actor: str = "*",
+    ) -> dict[str, Any]:
+        if top_k <= 0:
+            raise ValueError("top_k must be positive")
+        gold_sets = self.list_gold_sets(collection)
+        if gold_set_ids is not None:
+            selected = set(gold_set_ids)
+            gold_sets = [item for item in gold_sets if item["id"] in selected]
+        cases = []
+        for gold in gold_sets:
+            response = self.search(
+                collection=collection,
+                query=gold["query"],
+                top_k=top_k,
+                actor=actor,
+                use_rerank=False,
+            )
+            results = response["results"]
+            expected_ids = set(gold["expected_chunk_ids"])
+            expected_sources = set(gold["expected_sources"])
+            expected_keywords = [keyword.casefold() for keyword in gold["expected_keywords"]]
+
+            def relevant(result: dict[str, Any]) -> bool:
+                if result["chunk_id"] in expected_ids or result["source_path"] in expected_sources:
+                    return True
+                if not expected_ids and not expected_sources and expected_keywords:
+                    content = (result["content"] + "\n" + result["parent_context"]).casefold()
+                    return all(keyword in content for keyword in expected_keywords)
+                return False
+
+            hit_flags = [relevant(result) for result in results]
+            matched_ids = {result["chunk_id"] for result in results if result["chunk_id"] in expected_ids}
+            matched_sources = {result["source_path"] for result in results if result["source_path"] in expected_sources}
+            target_count = len(expected_ids) + len(expected_sources)
+            if target_count:
+                recall = (len(matched_ids) + len(matched_sources)) / target_count
+            else:
+                recall = float(any(hit_flags))
+            precision = sum(hit_flags) / top_k
+            reciprocal_rank = next((1.0 / rank for rank, hit in enumerate(hit_flags, 1) if hit), 0.0)
+            cases.append(
+                {
+                    "gold_set_id": gold["id"],
+                    "name": gold["name"],
+                    "query": gold["query"],
+                    "chunk_hit": any(hit_flags),
+                    "recall_at_k": recall,
+                    "precision_at_k": precision,
+                    "reciprocal_rank": reciprocal_rank,
+                    "matched_chunk_ids": sorted(matched_ids),
+                    "matched_sources": sorted(matched_sources),
+                    "result_chunk_ids": [result["chunk_id"] for result in results],
+                    "result_sources": [result["source_path"] for result in results],
+                }
+            )
+
+        count = len(cases)
+        summary = {
+            "chunk_hit_rate": sum(item["chunk_hit"] for item in cases) / count if count else 0.0,
+            "recall_at_k": sum(item["recall_at_k"] for item in cases) / count if count else 0.0,
+            "precision_at_k": sum(item["precision_at_k"] for item in cases) / count if count else 0.0,
+            "mrr": sum(item["reciprocal_rank"] for item in cases) / count if count else 0.0,
+        }
+        rounded = {key: round(value, 6) for key, value in summary.items()}
+        return {
+            **rounded,
+            "collection": collection,
+            "top_k": top_k,
+            "total_cases": count,
+            "items": cases,
+            "results": cases,
+        }

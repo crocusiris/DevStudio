@@ -1,0 +1,26 @@
+{
+  "package_code": "rag_eval_benchmark",
+  "name": "RAG Governance Evaluation Gold Sets",
+  "pack_type": "benchmark_pack",
+  "version": "1.0.0",
+  "description": "Sample retrieval Gold Sets for engineering governance and security standards.",
+  "author": "DevStudio",
+  "gold_sets": [
+    {
+      "name": "sandbox_network_isolation",
+      "collection": "governance_standards",
+      "query": "How should third-party skill code be isolated?",
+      "expected_sources": ["standards/security_best_practices.md"],
+      "expected_keywords": ["network", "read-only", "timeout"],
+      "notes": "Checks retrieval of sandbox governance controls."
+    },
+    {
+      "name": "architecture_decision_evidence",
+      "collection": "governance_standards",
+      "query": "What belongs in an architecture decision record?",
+      "expected_sources": ["standards/engineering_governance.md"],
+      "expected_keywords": ["context", "alternatives", "consequences"],
+      "notes": "Checks retrieval of architecture governance guidance."
+    }
+  ]
+}

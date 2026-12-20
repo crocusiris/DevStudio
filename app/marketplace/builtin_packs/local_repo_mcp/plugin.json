@@ -1,0 +1,16 @@
+{
+  "package_code": "local_repo_mcp",
+  "name": "Local Repository MCP",
+  "pack_type": "mcp_pack",
+  "version": "1.0.0",
+  "description": "Local stdio MCP server definition for repository summaries, history and dependency checks.",
+  "author": "DevStudio",
+  "server": {
+    "name": "devstudio-local-mcp",
+    "transport": "stdio",
+    "command": "python3",
+    "args": ["scripts/mcp_demo_server.py"],
+    "description": "Repository tools supplied by the DevStudio local MCP demo server",
+    "enabled": true
+  }
+}

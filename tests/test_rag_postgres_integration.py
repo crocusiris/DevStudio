@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from pathlib import Path
+
+import pytest
+
+from app.persistence.db import Database
+from app.persistence.pgvector_store import PgVectorStore
+from app.providers.rag import RagService, local_hash_embedding
+
+
+def test_pgvector_hybrid_search_versioning_and_acl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if os.getenv("DEV_AGENT_TEST_PGVECTOR") != "1":
+        pytest.skip("Set DEV_AGENT_TEST_PGVECTOR=1 to run the pgvector integration test")
+    dsn = os.getenv("DEV_AGENT_PGVECTOR_DSN", "")
+    if not dsn:
+        pytest.skip("DEV_AGENT_PGVECTOR_DSN is not configured")
+
+    store = PgVectorStore(dsn, embedding_dim=128)
+    try:
+        store.ensure_schema()
+    except Exception as exc:
+        pytest.skip(f"PostgreSQL/pgvector is not reachable: {exc}")
+
+    monkeypatch.setenv("DEV_AGENT_PGVECTOR_DSN", dsn)
+    monkeypatch.setenv("DEV_AGENT_EMBEDDING_API_KEY", "")
+    monkeypatch.setenv("DEV_AGENT_EMBEDDING_DIM", "128")
+    collection = f"rag_it_{uuid.uuid4().hex}"
+    service = RagService(Database(tmp_path / "postgres-integration.db"))
+    service.pgvector_store = store
+    corpus_path = Path(__file__).parent / "data" / "rag_chunking_gold.json"
+    corpus = json.loads(corpus_path.read_text(encoding="utf-8"))
+
+    try:
+        for document in corpus["documents"]:
+            result = service.ingest_document(collection=collection, **document)
+            assert result["status"] == "ingested"
+
+        response = service.search(
+            collection,
+            "How does Reciprocal Rank Fusion combine BM25 and dense vector rankings?",
+            top_k=3,
+        )
+        assert response["backend"] == "pgvector"
+        assert response["results"]
+        assert response["results"][0]["source_path"] == "docs/rag-architecture.md"
+        assert response["results"][0]["rrf_score"] > 0
+        assert response["results"][0]["semantic_score"] >= 0
+
+        service.ingest_document(
+            collection,
+            "private/operations.md",
+            "# Restricted\nConfidential purple otter deployment procedure.",
+            allowed_principals=["alice", "operations"],
+        )
+        assert service.search(collection, "purple otter")["results"] == []
+        assert service.search(collection, "purple otter", actor="bob")["results"] == []
+        permitted = service.search(collection, "purple otter", actor="alice")
+        assert permitted["backend"] == "pgvector"
+        assert permitted["results"][0]["source_path"] == "private/operations.md"
+        delegated = service.search(collection, "purple otter", actor="bob", principals=["operations"])
+        assert delegated["results"][0]["source_path"] == "private/operations.md"
+
+        original = next(document for document in corpus["documents"] if document["source_path"] == "docs/rag-architecture.md")
+        changed = service.ingest_document(
+            collection,
+            original["source_path"],
+            original["content"] + "\n\n## Incident Review\nThe new quartz audit checkpoint improves recovery.\n",
+        )
+        assert changed["version"] == 2
+        current = service.search(collection, "quartz audit checkpoint", top_k=5)
+        assert current["results"]
+        assert {item["version"] for item in current["results"]} == {2}
+        history = service.search(
+            collection,
+            "quartz audit checkpoint",
+            top_k=10,
+            include_expired_versions=True,
+        )
+        architecture_versions = {
+            item["version"] for item in history["results"] if item["source_path"] == original["source_path"]
+        }
+        assert 2 in architecture_versions
+        direct_history = store.hybrid_search(
+            collection,
+            "Reciprocal Rank Fusion",
+            local_hash_embedding("Reciprocal Rank Fusion"),
+            top_k=100,
+            principals=["*"],
+            include_expired_versions=True,
+        )
+        direct_versions = {
+            int(item["version"]) for item in direct_history if item["source_path"] == original["source_path"]
+        }
+        assert direct_versions == {1, 2}
+    finally:
+        service.delete_collection(collection)

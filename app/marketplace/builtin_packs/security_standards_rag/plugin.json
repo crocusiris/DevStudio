@@ -1,0 +1,23 @@
+{
+  "package_code": "security_standards_rag",
+  "name": "Engineering Security Standards",
+  "pack_type": "rag_pack",
+  "version": "1.0.0",
+  "description": "Versioned engineering governance and secure-development guidance for grounded reviews.",
+  "author": "DevStudio",
+  "collection": "governance_standards",
+  "documents": [
+    {
+      "path": "documents/engineering_governance.md",
+      "source_path": "standards/engineering_governance.md",
+      "doc_type": "markdown",
+      "metadata": {"standard": "engineering-governance", "pack": "security_standards_rag"}
+    },
+    {
+      "path": "documents/security_best_practices.md",
+      "source_path": "standards/security_best_practices.md",
+      "doc_type": "markdown",
+      "metadata": {"standard": "security-best-practices", "pack": "security_standards_rag"}
+    }
+  ]
+}
