@@ -91,7 +91,7 @@ export const LlmPage: React.FC = () => {
   return (
     <div className="space-y-5">
       {err && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{err}</div>}
-      {msg && <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-2.5 text-xs text-orange-800">{msg}</div>}
+      {msg && <div className="rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 text-xs text-brand-800">{msg}</div>}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -113,7 +113,7 @@ export const LlmPage: React.FC = () => {
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         <div className="surface-card p-5 xl:col-span-6 space-y-4">
           <div className="flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-orange-500" />
+            <Cpu className="h-4 w-4 text-brand-500" />
             <h2 className="text-sm font-semibold text-zinc-900">按 Agent 模型路由、Fallback 与 A/B Test</h2>
           </div>
 
@@ -125,7 +125,7 @@ export const LlmPage: React.FC = () => {
                 onClick={() => selectConfig(c)}
                 className={`rounded-lg border px-2.5 py-1 text-xs font-mono pressable ${
                   editingAgent === c.agent_code
-                    ? "border-orange-300 bg-orange-50 text-orange-700 font-semibold"
+                    ? "border-brand-300 bg-brand-50 text-brand-700 font-semibold"
                     : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
                 }`}
               >
@@ -153,7 +153,7 @@ export const LlmPage: React.FC = () => {
                   type="checkbox"
                   checked={abEnabled}
                   onChange={(e) => setAbEnabled(e.target.checked)}
-                  className="rounded border-zinc-300 text-orange-500"
+                  className="rounded border-zinc-300 text-brand-500"
                 />
                 启用 A/B 分流实验
               </label>
@@ -188,7 +188,7 @@ export const LlmPage: React.FC = () => {
         {/* Prompt Versions */}
         <div className="surface-card p-5 xl:col-span-6 space-y-4">
           <div className="flex items-center gap-2">
-            <GitCommitVertical className="h-4 w-4 text-orange-500" />
+            <GitCommitVertical className="h-4 w-4 text-brand-500" />
             <h2 className="text-sm font-semibold text-zinc-900">Prompt 版本管理</h2>
           </div>
 

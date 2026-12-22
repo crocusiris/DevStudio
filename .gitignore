@@ -11,6 +11,8 @@ venv/
 *.egg-info/
 web/node_modules/
 web/dist/
+web/test-results/
+web/playwright-report/
 *.tsbuildinfo
 .DS_Store
 *:Zone.Identifier

@@ -45,6 +45,18 @@ def _event_types(task: dict[str, Any]) -> set[str]:
     return {event["event_type"] for event in task["events"]}
 
 
+def _assert_retry_rejected(client: TestClient, task_id: str, **payload: str) -> None:
+    harness = get_container().harness
+    before = harness.get_task(task_id)
+    assert before is not None
+
+    response = client.post(f"/api/tasks/{task_id}/retry", json=payload)
+
+    assert response.status_code == 400
+    # Task detail includes the checkpoint, approvals, artifacts and event timeline.
+    assert harness.get_task(task_id) == before
+
+
 def test_waiting_approval_rejection_emits_events_without_report(
     client: TestClient,
     tmp_path: Path,
@@ -103,6 +115,111 @@ def test_approval_completion_has_monotonic_events_and_project_artifacts(
     assert [artifact["id"] for artifact in by_project] == [by_task[0]["id"]]
     assert by_task[0]["project_id"] == project_id
     assert by_task[0]["artifact_type"] == "pr_review_report"
+
+
+@pytest.mark.parametrize("payload", [{}, {"node_name": "reporter"}], ids=["default", "reporter"])
+def test_retry_cannot_bypass_pending_approval(
+    client: TestClient,
+    tmp_path: Path,
+    payload: dict[str, str],
+) -> None:
+    waiting = _start_pr_review(client, tmp_path)
+    assert waiting["status"] == "waiting_approval"
+    assert any(approval["status"] == "pending" for approval in waiting["approvals"])
+
+    _assert_retry_rejected(client, waiting["id"], **payload)
+
+
+def test_retry_cannot_publish_rejected_review(client: TestClient, tmp_path: Path) -> None:
+    waiting = _start_pr_review(client, tmp_path)
+    rejected = client.post(
+        f"/api/tasks/{waiting['id']}/approval",
+        json={"decision": "rejected", "reviewer": "lead"},
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "rejected"
+
+    _assert_retry_rejected(client, waiting["id"], node_name="reporter")
+
+
+@pytest.mark.parametrize("node_name", ["unknown_node", "approval_gate", "onboarding"])
+def test_retry_rejects_invalid_pr_review_node(client: TestClient, tmp_path: Path, node_name: str) -> None:
+    completed = _start_pr_review(client, tmp_path, require_approval=False)
+    assert completed["status"] == "completed"
+
+    _assert_retry_rejected(client, completed["id"], node_name=node_name)
+
+
+def test_retry_rejects_custom_workflow_task(client: TestClient, tmp_path: Path) -> None:
+    workflows = get_container().workflows
+    definition = {
+        "nodes": [{"id": "start", "type": "start"}, {"id": "end", "type": "end"}],
+        "edges": [{"id": "e1", "source": "start", "target": "end"}],
+    }
+    workflow = workflows.create_workflow("Custom retry", "Minimal DAG", definition)
+    run = workflows.execute_workflow(workflow["id"], repo_path=str(tmp_path))
+    assert run["status"] == "completed"
+
+    _assert_retry_rejected(client, run["task_id"], node_name="reporter")
+
+
+def test_reporter_retry_preserves_approval(client: TestClient, tmp_path: Path) -> None:
+    waiting = _start_pr_review(client, tmp_path)
+    approval = client.post(
+        f"/api/tasks/{waiting['id']}/approval",
+        json={"decision": "approved", "reviewer": "lead-bob", "comment": "Ready to ship"},
+    )
+    assert approval.status_code == 200
+    completed = approval.json()
+    assert completed["status"] == "completed"
+
+    response = client.post(f"/api/tasks/{completed['id']}/retry", json={"node_name": "reporter"})
+
+    assert response.status_code == 200
+    retried = response.json()
+    assert retried["status"] == "completed"
+    assert retried["pending_node"] is None
+    assert retried["approvals"] == completed["approvals"]
+    assert retried["state"].get("approval_status") == "approved"
+    assert retried["state"]["approval_reviewer"] == "lead-bob"
+    assert retried["state"]["approval_comment"] == "Ready to ship"
+    assert "lead-bob" in retried["state"]["report"]["markdown"]
+    new_events = retried["events"][len(completed["events"]):]
+    assert any(e["event_type"] == "node_completed" and e["node_name"] == "reporter" for e in new_events)
+
+
+def test_retry_resumes_failed_reviewer_from_last_checkpoint(
+    client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_review(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("Reviewer unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(get_container().orchestrator.reviewer, "review", fail_review)
+        failed = _start_pr_review(client, tmp_path, require_approval=False)
+
+    assert failed["status"] == "failed"
+    assert "Reviewer unavailable" in failed["error"]
+    assert failed["pending_node"] == "reviewer"
+    assert any(e["event_type"] == "task_failed" and e["node_name"] == "reviewer" for e in failed["events"])
+    analysis = failed["checkpoint"]["state"]["analysis"]
+
+    response = client.post(f"/api/tasks/{failed['id']}/retry", json={})
+
+    assert response.status_code == 200
+    recovered = response.json()
+    assert recovered["status"] == "completed"
+    assert recovered["error"] is None
+    assert recovered["pending_node"] is None
+    assert recovered["state"]["analysis"] == analysis
+    assert recovered["state"]["review"]
+    assert recovered["artifacts"]
+    new_events = recovered["events"][len(failed["events"]):]
+    entered = [e["node_name"] for e in new_events if e["event_type"] == "node_entered"]
+    assert entered[0] == "reviewer"
+    assert not {"planner", "analyzer"}.intersection(entered)
 
 
 def test_failed_task_retries_from_checkpoint_to_completion(

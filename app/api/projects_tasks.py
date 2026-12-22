@@ -63,7 +63,10 @@ def scan_project(project_id: str) -> dict[str, Any]:
 @router.post("/tasks")
 def start_task(req: TaskStartRequest) -> dict[str, Any]:
     c = get_container()
-    repo_path = c.resolve_repo_path(req.project_id, req.repo_path)
+    try:
+        repo_path = c.resolve_repo_path(req.project_id, req.repo_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     title = req.title or {
         "pr_review": "PR 变更风险审查",
         "onboarding": "项目入职与架构学习",
@@ -98,8 +101,9 @@ def list_tasks(
     status: str | None = Query(default=None),
     workflow_type: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
+    summary: bool = Query(default=False),
 ) -> list[dict[str, Any]]:
-    return get_container().harness.list_tasks(status=status, workflow_type=workflow_type, limit=limit)
+    return get_container().harness.list_tasks(status=status, workflow_type=workflow_type, limit=limit, summary=summary)
 
 
 @router.get("/tasks/{task_id}")
@@ -178,11 +182,16 @@ def list_approvals(
 @router.post("/coach/chat")
 def coach_chat(req: CoachChatRequest) -> dict[str, Any]:
     c = get_container()
-    repo_path = c.resolve_repo_path(req.project_id, req.repo_path)
+    try:
+        repo_path = c.resolve_repo_path(req.project_id, req.repo_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return c.orchestrator.coach.ask(
         question=req.question,
         repo_path=repo_path,
         collection=req.collection,
         actor=req.actor,
         history=req.history,
+        scope_type=req.memory_scope_type,
+        scope_id=req.memory_scope_id,
     )

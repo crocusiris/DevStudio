@@ -129,7 +129,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, o
                     onClose();
                   }}
                   className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition-colors pressable ${
-                    active ? "bg-orange-50 text-zinc-950" : "text-zinc-700 hover:bg-zinc-50"
+                    active ? "bg-brand-50 text-zinc-950" : "text-zinc-700 hover:bg-zinc-50"
                   }`}
                 >
                   <div>
@@ -141,7 +141,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, o
                     </div>
                     <p className="mt-0.5 text-xs text-zinc-500">{item.hint}</p>
                   </div>
-                  {active && <CornerDownLeft className="h-3.5 w-3.5 text-orange-500 shrink-0" />}
+                  {active && <CornerDownLeft className="h-3.5 w-3.5 text-brand-500 shrink-0" />}
                 </button>
               );
             })

@@ -263,6 +263,8 @@ class CoachChatRequest(BaseModel):
     question: str
     collection: str = "default"
     actor: str = "developer"
+    memory_scope_type: Literal["user", "project", "team"] = "project"
+    memory_scope_id: str = "default"
     history: list[dict[str, str]] = Field(default_factory=list)
 
 

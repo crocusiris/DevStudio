@@ -154,7 +154,7 @@ export const RagPage: React.FC = () => {
                 key={c.collection}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs cursor-pointer pressable ${
                   selectedCol === c.collection
-                    ? "border-orange-300 bg-orange-50 text-orange-700 font-medium"
+                    ? "border-brand-300 bg-brand-50 text-brand-700 font-medium"
                     : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
                 }`}
                 onClick={() => setSelectedCol(c.collection)}
@@ -196,7 +196,7 @@ export const RagPage: React.FC = () => {
               type="checkbox"
               checked={includeHistory}
               onChange={(e) => setIncludeHistory(e.target.checked)}
-              className="rounded border-zinc-300 text-orange-500 focus:ring-orange-500"
+              className="rounded border-zinc-300 text-brand-500 focus:ring-brand-500"
             />
             显示历史版本
           </label>
@@ -208,7 +208,7 @@ export const RagPage: React.FC = () => {
         {/* Ingest Panel */}
         <div className="surface-card p-5 xl:col-span-5 space-y-4">
           <div className="flex items-center gap-2">
-            <FilePlus2 className="h-4 w-4 text-orange-500" />
+            <FilePlus2 className="h-4 w-4 text-brand-500" />
             <h2 className="text-sm font-semibold text-zinc-900">增量文档入库（类型感知切分 + ACL）</h2>
           </div>
 
@@ -278,13 +278,13 @@ export const RagPage: React.FC = () => {
         <div className="surface-card p-5 xl:col-span-7 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Search className="h-4 w-4 text-orange-500" />
+              <Search className="h-4 w-4 text-brand-500" />
               <h2 className="text-sm font-semibold text-zinc-900">混合检索调试（BM25 + 语义向量 + RRF / 可选 Rerank）</h2>
             </div>
             {searchMeta && (
               <div className="flex items-center gap-1.5 text-[11px] font-mono">
                 <span className="rounded bg-zinc-100 px-2 py-0.5 text-zinc-600">backend: {searchMeta.backend}</span>
-                <span className="rounded bg-orange-50 px-2 py-0.5 text-orange-700">
+                <span className="rounded bg-brand-50 px-2 py-0.5 text-brand-700">
                   reranker: {searchMeta.reranker_used}
                 </span>
               </div>
@@ -312,7 +312,7 @@ export const RagPage: React.FC = () => {
                 type="checkbox"
                 checked={useRerank}
                 onChange={(e) => setUseRerank(e.target.checked)}
-                className="rounded border-zinc-300 text-orange-500"
+                className="rounded border-zinc-300 text-brand-500"
               />
               LLM Rerank
             </label>
@@ -350,7 +350,7 @@ export const RagPage: React.FC = () => {
                         sem {h.semantic_score.toFixed(2)}
                       </span>
                       {h.rerank_score !== null && h.rerank_score !== undefined && (
-                        <span className="rounded bg-orange-50 px-1.5 py-0.5 border border-orange-200 text-orange-700">
+                        <span className="rounded bg-brand-50 px-1.5 py-0.5 border border-brand-200 text-brand-700">
                           rerank {h.rerank_score.toFixed(2)}
                         </span>
                       )}
@@ -373,7 +373,7 @@ export const RagPage: React.FC = () => {
       <div className="surface-card overflow-hidden">
         <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3.5">
           <h3 className="text-sm font-semibold text-zinc-900">
-            受治理文档列表（{docs.length} 条，已按 ACL 身份 <span className="font-mono text-orange-600">{actorFilter || "*"}</span> 过滤）
+            受治理文档列表（{docs.length} 条，已按 ACL 身份 <span className="font-mono text-brand-600">{actorFilter || "*"}</span> 过滤）
           </h3>
         </div>
         <div className="overflow-x-auto">

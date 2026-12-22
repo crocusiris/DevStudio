@@ -41,7 +41,7 @@ export function SlidingTabs<T extends string>({
           transform: `translateX(${activeIdx * 100}%)`,
         }}
       />
-      {items.map((item) => {
+      {items.map((item, index) => {
         const active = item.id === value;
         return (
           <button
@@ -49,6 +49,14 @@ export function SlidingTabs<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+              event.preventDefault();
+              const delta = event.key === "ArrowRight" ? 1 : -1;
+              const next = items[(index + delta + items.length) % items.length];
+              onChange(next.id);
+            }}
             onClick={() => onChange(item.id)}
             className={`relative z-10 flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors pressable ${
               active ? "text-zinc-950" : "text-zinc-500 hover:text-zinc-800"
@@ -58,7 +66,7 @@ export function SlidingTabs<T extends string>({
             {item.badge !== undefined && (
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
-                  active ? "bg-orange-100 text-orange-700" : "bg-zinc-200/80 text-zinc-600"
+                  active ? "bg-brand-100 text-brand-700" : "bg-zinc-200/80 text-zinc-600"
                 }`}
               >
                 {item.badge}

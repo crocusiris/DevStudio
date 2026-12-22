@@ -128,6 +128,8 @@ class RagService:
         self.llm_provider = llm_provider
         self.settings = get_settings()
         self.pgvector_store: Any | None = None
+        self._term_cache: dict[str, tuple[str, list[str]]] = {}
+        self._vector_cache: dict[str, tuple[str, list[float]]] = {}
         if self.settings.pgvector_dsn:
             try:
                 from app.persistence.pgvector_store import PgVectorStore
@@ -458,6 +460,23 @@ class RagService:
             "results": results[:top_k],
         }
 
+    def _cached_terms(self, row: dict[str, Any]) -> list[str]:
+        cached = self._term_cache.get(row["id"])
+        if cached and cached[0] == row["content"]:
+            return cached[1]
+        terms = _terms(row["content"])
+        self._term_cache[row["id"]] = (row["content"], terms)
+        return terms
+
+    def _cached_vector(self, row: dict[str, Any]) -> list[float]:
+        raw = row["embedding_json"] or "[]"
+        cached = self._vector_cache.get(row["id"])
+        if cached and cached[0] == raw:
+            return cached[1]
+        vector = from_json(raw, [])
+        self._vector_cache[row["id"]] = (raw, vector)
+        return vector
+
     def _sqlite_search(
         self,
         collection: str,
@@ -485,7 +504,7 @@ class RagService:
         if not visible:
             return []
 
-        tokenized = [_terms(row["content"]) for row in visible]
+        tokenized = [self._cached_terms(row) for row in visible]
         query_terms = _terms(query)
         query_counts = Counter(query_terms)
         document_frequencies: Counter[str] = Counter()
@@ -508,7 +527,7 @@ class RagService:
                 score += inverse_document_frequency * (frequency * 2.5 / denominator) * (1 + math.log(query_frequency))
             bm25_scores.append(score)
 
-        stored_vectors = [from_json(row["embedding_json"], []) for row in visible]
+        stored_vectors = [self._cached_vector(row) for row in visible]
         dimension = next((len(vector) for vector in stored_vectors if vector), self.settings.embedding_dim)
         query_vector = embed_text(query, dimension)
         query_term_set = set(query_terms)

@@ -98,7 +98,7 @@ export const McpPage: React.FC = () => {
         <div className="space-y-4 xl:col-span-5">
           <div className="surface-card p-5 space-y-3">
             <div className="flex items-center gap-2">
-              <Plug className="h-4 w-4 text-orange-500" />
+              <Plug className="h-4 w-4 text-brand-500" />
               <h2 className="text-sm font-semibold text-zinc-900">已配置 MCP Servers（{servers.length}）</h2>
             </div>
             <div className="space-y-2.5">
@@ -111,7 +111,7 @@ export const McpPage: React.FC = () => {
                   }}
                   className={`rounded-xl border p-3.5 cursor-pointer transition-colors ${
                     activeServer?.id === s.id
-                      ? "border-orange-300 bg-orange-50/40"
+                      ? "border-brand-300 bg-brand-50/40"
                       : "border-zinc-200/80 bg-white hover:bg-zinc-50"
                   }`}
                 >
@@ -170,7 +170,7 @@ export const McpPage: React.FC = () => {
 
           <form onSubmit={handleAddServer} className="surface-card p-5 space-y-3">
             <div className="flex items-center gap-2">
-              <Plus className="h-4 w-4 text-orange-500" />
+              <Plus className="h-4 w-4 text-brand-500" />
               <h3 className="text-sm font-semibold text-zinc-900">注册新 MCP Server</h3>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
@@ -232,7 +232,7 @@ export const McpPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setInvokeToolName(t.tool_name)}
-                      className="btn-ghost !px-2 !py-1 text-xs text-orange-600"
+                      className="btn-ghost !px-2 !py-1 text-xs text-brand-600"
                     >
                       测试
                     </button>
@@ -244,7 +244,7 @@ export const McpPage: React.FC = () => {
 
           <form onSubmit={handleInvoke} className="surface-card p-5 space-y-3">
             <div className="flex items-center gap-2">
-              <Play className="h-4 w-4 text-orange-500" />
+              <Play className="h-4 w-4 text-brand-500" />
               <h3 className="text-sm font-semibold text-zinc-900">测试调用（受审批策略约束）</h3>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

@@ -114,7 +114,7 @@ export const MemoryPage: React.FC = () => {
     <div className="space-y-5">
       {err && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{err}</div>}
       {msg && (
-        <div className="rounded-xl border border-orange-200 bg-orange-50/70 px-4 py-2.5 text-xs text-orange-800">
+        <div className="rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-2.5 text-xs text-brand-800">
           {msg}
         </div>
       )}
@@ -173,7 +173,7 @@ export const MemoryPage: React.FC = () => {
         <form onSubmit={handleExtract} className="surface-card p-5 xl:col-span-5 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-orange-500" />
+              <Sparkles className="h-4 w-4 text-brand-500" />
               <h2 className="text-sm font-semibold text-zinc-900">候选记忆提取</h2>
             </div>
             <label className="inline-flex items-center gap-1.5 text-xs text-zinc-600 cursor-pointer">
@@ -181,7 +181,7 @@ export const MemoryPage: React.FC = () => {
                 type="checkbox"
                 checked={useLlm}
                 onChange={(e) => setUseLlm(e.target.checked)}
-                className="rounded border-zinc-300 text-orange-500"
+                className="rounded border-zinc-300 text-brand-500"
               />
               LLM 辅助提取
             </label>
@@ -219,7 +219,7 @@ export const MemoryPage: React.FC = () => {
                       <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-zinc-600">
                         {c.scope_type}:{c.scope_id}
                       </span>
-                      <span className="rounded bg-orange-50 px-1.5 py-0.5 font-mono text-orange-700">
+                      <span className="rounded bg-brand-50 px-1.5 py-0.5 font-mono text-brand-700">
                         质量分 {c.quality_score.toFixed(2)}
                       </span>
                     </div>
@@ -258,7 +258,7 @@ export const MemoryPage: React.FC = () => {
       <div className="surface-card overflow-hidden">
         <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <Brain className="h-4 w-4 text-orange-500" />
+            <Brain className="h-4 w-4 text-brand-500" />
             <h3 className="text-sm font-semibold text-zinc-900">
               长期记忆库（{scopeType}:{scopeId || "*"} · {memories.length} 条）
             </h3>
@@ -320,7 +320,7 @@ export const MemoryPage: React.FC = () => {
           {audits.map((a) => (
             <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-1.5">
               <span>
-                <span className="text-orange-600 font-semibold">{a.action}</span> · {a.memory_id} · actor={a.actor}
+                <span className="text-brand-600 font-semibold">{a.action}</span> · {a.memory_id} · actor={a.actor}
               </span>
               <span className="text-zinc-400">{a.created_at.slice(0, 19).replace("T", " ")}</span>
             </div>

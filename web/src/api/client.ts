@@ -57,10 +57,11 @@ export const api = {
   // Tasks & Business Workflows
   startTask: (body: Record<string, unknown>) =>
     request<TaskRecord>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
-  listTasks: (params?: { status?: string; workflow_type?: string }) => {
+  listTasks: (params?: { status?: string; workflow_type?: string; summary?: boolean }) => {
     const q = new URLSearchParams();
     if (params?.status) q.set("status", params.status);
     if (params?.workflow_type) q.set("workflow_type", params.workflow_type);
+    if (params?.summary) q.set("summary", "true");
     const qs = q.toString();
     return request<TaskRecord[]>(`/api/tasks${qs ? `?${qs}` : ""}`);
   },
@@ -77,6 +78,8 @@ export const api = {
     question: string;
     collection?: string;
     actor?: string;
+    memory_scope_type?: "project" | "team" | "user";
+    memory_scope_id?: string;
     history?: Array<{ role: string; content: string }>;
   }) => request<Record<string, any>>("/api/coach/chat", { method: "POST", body: JSON.stringify(body) }),
 

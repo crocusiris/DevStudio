@@ -277,6 +277,7 @@ class HarnessRuntime:
         status: str | None = None,
         workflow_type: str | None = None,
         limit: int = 50,
+        summary: bool = False,
     ) -> list[dict[str, Any]]:
         clauses = []
         params: list[Any] = []
@@ -288,10 +289,36 @@ class HarnessRuntime:
             params.append(workflow_type)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
+        columns = (
+            "id, project_id, workflow_type, title, actor, status, pending_node, error, created_at, updated_at, completed_at"
+            if summary
+            else "*"
+        )
         rows = self.db.fetchall(
-            f"SELECT * FROM harness_tasks {where} ORDER BY created_at DESC LIMIT ?",
+            f"SELECT {columns} FROM harness_tasks {where} ORDER BY created_at DESC LIMIT ?",
             tuple(params),
         )
+        if summary:
+            return [
+                {
+                    "id": row["id"],
+                    "project_id": row["project_id"],
+                    "workflow_type": row["workflow_type"],
+                    "title": row["title"],
+                    "actor": row["actor"],
+                    "status": row["status"],
+                    "input": {},
+                    "context": {},
+                    "state": {},
+                    "checkpoint": {},
+                    "pending_node": row["pending_node"],
+                    "error": row["error"],
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                    "completed_at": row["completed_at"],
+                }
+                for row in rows
+            ]
         return [self._format_task(r, include_relations=False) for r in rows]
 
     def list_approvals(self, task_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:

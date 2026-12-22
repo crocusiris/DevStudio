@@ -114,6 +114,7 @@ class LearningCoach:
         collection: str = "default",
         actor: str = "developer",
         scope_id: str = "default",
+        scope_type: str = "project",
         history: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
         citations: list[dict[str, Any]] = []
@@ -136,13 +137,15 @@ class LearningCoach:
         memories: list[str] = []
         if self.memory is not None:
             try:
-                mems = self.memory.retrieve_active_memories("project", scope_id, query=question, top_k=3)
+                mems = self.memory.retrieve_active_memories(scope_type, scope_id, query=question, top_k=3)
                 memories = [f"[{m['category']}] {m['content']}" for m in mems]
             except Exception:
                 pass
 
         hist_text = "\n".join(f"{h.get('role', 'user')}: {h.get('content', '')}" for h in (history or [])[-4:])
         prompt = (
+            f"Repository: {repo_path}\n"
+            f"Memory scope: {scope_type}/{scope_id}\n"
             f"Developer Question: {question}\n"
             f"History:\n{hist_text or '(none)'}\n"
             f"RAG Evidence:\n{chr(10).join(rag_snippets) or '(no indexed docs yet)'}\n"

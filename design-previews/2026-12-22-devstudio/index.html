@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevStudio · 工作台方向样机</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f8;color:#20242c;font:14px/1.55 'PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif}main{max-width:1260px;padding:16px 20px 48px;margin:auto}.tuning,.tuning label,main>header{display:flex;align-items:center;justify-content:space-between;gap:12px}main>header strong{font-size:18px;font-weight:600}main>header span{color:#535d6d}.choices,.details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.tuning{margin:14px 0;gap:28px}.tuning label{flex:1;min-width:0}.tuning input{flex:1;min-width:40px;accent-color:#36485d}.tuning output{font-variant-numeric:tabular-nums;width:2ch}.sheet{background:#fff;border:1px solid #d9dfe6;border-radius:16px;overflow:hidden;cursor:pointer;min-width:0}.viewport{overflow:hidden;aspect-ratio:600/310;container-type:inline-size}.stage{width:600px;height:310px;transform-origin:top left;transform:scale(calc(100cqw / 600px))}.sheet .qmdp-pick-button{display:block;width:calc(100% - 32px);min-height:42px;background:#242a34;border:none;color:white;border-radius:10px;margin:12px 16px;font:inherit;cursor:pointer}.sheet .qmdp-pick-button span{margin-left:8px;color:#bcebd9}.details{margin:24px 0;gap:8px 26px}.details p{margin:0 0 8px}.details b{display:block;margin-bottom:4px}.qmdp-confirm:not(.open){visibility:hidden}dialog{max-width:min(88vw,420px);border:1px solid #dadde1;border-radius:16px;padding:24px}dialog textarea{display:block;width:100%;margin:16px 0;font:inherit}dialog button{padding:8px 16px;font:inherit}dialog::backdrop{background:#13182255}.picked{outline:3px solid #3d6685}#status{display:block;text-align:center;overflow-wrap:anywhere} @media(max-width:860px){main{padding:12px}.choices,.details{grid-template-columns:minmax(0,1fr)}main>header,.tuning{align-items:stretch;flex-direction:column;gap:6px}.tuning{margin:10px 0}.tuning label{font-size:14px}.viewport{max-width:100%}}
+</style>
+<style>
+.dir-a, .dir-a * { box-sizing: border-box; }
+.dir-a {
+  width: 600px;
+  height: 310px;
+  display: flex;
+  padding: 8px 8px 8px 0;
+  overflow: hidden;
+  background: #edf3fb;
+  color: #1c293e;
+  font: 400 12px/1.4 "Inter", "Segoe UI", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  white-space: nowrap;
+  -webkit-font-smoothing: antialiased;
+}
+.dir-a svg {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dir-a .rail {
+  width: 130px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 0 10px;
+  color: #53637b;
+}
+.dir-a .brand, .dir-a .nav-item, .dir-a .account, .dir-a .project,
+.dir-a .mode, .dir-a .attach, .dir-a .run, .dir-a .more,
+.dir-a .task-name, .dir-a .state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dir-a .brand {
+  height: 28px;
+  margin: 13px 0 17px 3px;
+  color: #15243d;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -.5px;
+}
+.dir-a .brand svg { width: 24px; height: 24px; stroke: none; }
+.dir-a .nav-item {
+  height: 34px;
+  padding-left: 13px;
+  gap: 10px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.dir-a .nav-item.current { color: #1759c7; background: #d9e8ff; font-weight: 600; }
+.dir-a .account {
+  margin: auto 4px 0;
+  height: 46px;
+  border-top: 1px solid #dae3ef;
+  gap: 7px;
+  color: #35465e;
+  font-weight: 500;
+}
+.dir-a .avatar, .dir-a .kind {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.dir-a .avatar {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  color: #344fa2;
+  background: #d8e1ff;
+  font-weight: 600;
+}
+.dir-a .account svg { margin-left: auto; color: #596c86; }
+.dir-a .work {
+  flex: 1;
+  min-width: 0;
+  padding: 13px 20px 11px;
+  background: white;
+  border-radius: 21px;
+  box-shadow: 0 1px 5px #274e8010;
+}
+.dir-a .top, .dir-a .actions, .dir-a .recent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dir-a .top { height: 28px; }
+.dir-a .title { font-size: 18px; font-weight: 650; letter-spacing: -.3px; }
+.dir-a .project {
+  height: 28px;
+  border: 1px solid #e0e6ef;
+  border-radius: 9px;
+  padding: 0 8px 0 10px;
+  font-weight: 500;
+  color: #34465f;
+}
+.dir-a .project svg { width: 14px; height: 14px; color: #64748b; }
+.dir-a .modes {
+  display: flex;
+  width: fit-content;
+  height: 32px;
+  margin: 10px 0;
+  padding: 3px;
+  background: #f0f4f9;
+  border-radius: 18px;
+}
+.dir-a .mode {
+  padding: 0 14px;
+  border-radius: 15px;
+  font-weight: 500;
+  color: #52627a;
+}
+.dir-a .mode svg, .dir-a .attach svg { width: 15px; height: 15px; }
+.dir-a .mode.selected {
+  background: white;
+  color: #145ecd;
+  font-weight: 600;
+  box-shadow: 0 1px 4px #1b39621f, 0 0 0 1px #1b396206;
+}
+.dir-a .editor {
+  height: 96px;
+  padding: 12px 10px 9px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border: 1px solid #a5c5fb;
+  border-radius: 15px;
+  box-shadow: 0 0 0 3px #f1f6ff;
+}
+.dir-a .hint { font-size: 13px; color: #75849a; }
+.dir-a .attach { color: #53657d; font-weight: 500; }
+.dir-a .run {
+  height: 30px;
+  padding: 0 15px 0 13px;
+  background: #1769e8;
+  color: white;
+  border-radius: 16px;
+  font-weight: 600;
+}
+.dir-a .run svg { width: 13px; height: 13px; fill: currentColor; stroke: none; }
+.dir-a .recent { height: 20px; margin: 12px 0 4px; }
+.dir-a .recent-title { font-size: 14px; font-weight: 600; }
+.dir-a .more { gap: 2px; color: #64758d; }
+.dir-a .more svg, .dir-a .kind svg, .dir-a .state svg { width: 14px; height: 14px; }
+.dir-a .task {
+  height: 29px;
+  display: grid;
+  grid-template-columns: 1fr 74px 68px;
+  align-items: center;
+  color: #33435a;
+}
+.dir-a .task + .task { border-top: 1px solid #eff2f7; }
+.dir-a .task-name { gap: 8px; font-weight: 500; }
+.dir-a .kind { width: 21px; height: 21px; border-radius: 6px; color: #2867d6; background: #edf4ff; }
+.dir-a .kind.graph { color: #7353c8; background: #f3efff; }
+.dir-a .state { gap: 5px; color: #2366cb; }
+.dir-a .state.done { color: #148064; }
+.dir-a .time { text-align: right; color: #718098; }
+</style>
+<style>
+.dir-b {
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --line: #303538;
+  --mint: #79e6c1;
+  --amber: #f1ba72;
+  width: 600px;
+  height: 310px;
+  display: grid;
+  grid-template-rows: 40px 244px 26px;
+  overflow: hidden;
+  background: #131619;
+  color: #e7ebec;
+  font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  text-align: left;
+  letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
+}
+.dir-b, .dir-b * { box-sizing: border-box; margin: 0; padding: 0; }
+.dir-b svg { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dir-b .row { display: flex; align-items: center; }
+.dir-b .push { margin-left: auto; }
+.dir-b .top { gap: 9px; padding: 0 14px; background: #1d2124; border-bottom: 1px solid #363b3e; }
+.dir-b .brand { font: 700 15px/20px var(--mono); letter-spacing: -.6px; color: #f6f8f8; }
+.dir-b .divider { width: 1px; height: 15px; margin: 0 4px; background: #41474a; }
+.dir-b .project { font: 600 13px/18px var(--mono); }
+.dir-b .branch { gap: 6px; margin-left: 7px; font: 12px/18px var(--mono); color: #abb5bb; }
+.dir-b .tools { gap: 15px; color: #b8c1c5; }
+.dir-b .desk { display: grid; grid-template-columns: 352px 248px; }
+.dir-b .editor { border-right: 1px solid #383e41; }
+.dir-b .tabs, .dir-b .review-head { height: 36px; background: #191d20; border-bottom: 1px solid var(--line); }
+.dir-b .tabs { padding-right: 12px; gap: 10px; font: 12px/18px var(--mono); }
+.dir-b .tab { height: 36px; gap: 8px; padding: 0 12px; background: #131619; border-right: 1px solid var(--line); box-shadow: inset 0 2px var(--mint); font-size: 13px; }
+.dir-b .ts { background: #82b9eb; color: #16212c; text-align: center; border-radius: 2px; width: 17px; font: 700 12px/17px var(--mono); }
+.dir-b .close { color: #98a2a8; margin-left: 8px; }
+.dir-b .mint { color: var(--mint); }
+.dir-b .rose { color: #fa938e; }
+.dir-b .hunk { height: 24px; gap: 14px; padding-left: 21px; color: #93aec6; background: #1b252e; font: 12px/24px var(--mono); }
+.dir-b .line { display: grid; grid-template-columns: 25px 26px 17px 1fr; align-items: center; position: relative; height: 20px; font: 12px/20px var(--mono); font-variant-ligatures: none; color: #d3dcdf; }
+.dir-b .n { text-align: right; color: #839099; padding-right: 3px; }
+.dir-b .sign { text-align: center; }
+.dir-b .src { white-space: pre; }
+.dir-b .del { background: #342024; }
+.dir-b .del .sign, .dir-b .del .n { color: #f79490; }
+.dir-b .add { background: #132a25; }
+.dir-b .add .sign, .dir-b .add .n { color: #74c9a9; }
+.dir-b .flag { background: #203931; box-shadow: inset 2px 0 var(--amber); }
+.dir-b .flag svg { position: absolute; right: 10px; color: var(--amber); }
+.dir-b .kw { color: #ccaaf7; }
+.dir-b .fn { color: #92c9ff; }
+.dir-b .str { color: #b4dab1; }
+.dir-b .review { background: #1a1e21; }
+.dir-b .review-head { gap: 7px; padding: 0 14px; font: 600 13px/18px var(--mono); }
+.dir-b .elapsed { gap: 5px; color: #a1adb3; font: 12px/16px var(--mono); }
+.dir-b .report { padding: 0 15px; }
+.dir-b .verdict { height: 48px; border-bottom: 1px solid #343a3e; font-size: 16px; font-weight: 650; }
+.dir-b .count { color: #aab4ba; font-size: 12px; font-weight: 400; }
+.dir-b .issue { height: 20px; margin: 12px 0 6px; gap: 9px; }
+.dir-b .level { gap: 4px; padding: 0 6px; border-radius: 4px; background: #392f23; color: var(--amber); line-height: 20px; }
+.dir-b .loc { font: 12px/18px var(--mono); color: #aab6bd; }
+.dir-b .issue-title { font-size: 14px; font-weight: 600; line-height: 20px; }
+.dir-b .detail { margin-top: 4px; color: #b2bcc2; font-size: 13px; line-height: 19px; }
+.dir-b .actions { gap: 8px; margin-top: 15px; }
+.dir-b .action { justify-content: center; gap: 6px; height: 30px; width: 64px; background: #22282c; border: 1px solid #424a4f; border-radius: 5px; color: #c8d0d4; font-size: 13px; }
+.dir-b .primary { flex: 1; background: var(--mint); border-color: var(--mint); color: #0e3026; font-weight: 650; }
+.dir-b .status { padding: 0 13px; gap: 14px; background: #1d2225; border-top: 1px solid #343b3e; color: #a4b0b6; font: 12px/16px var(--mono); }
+.dir-b .status .row { gap: 6px; }
+.dir-b .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); }
+</style>
+<style>
+.dir-c {
+  width:600px; height:310px; padding:0 16px; overflow:hidden; flex:none;
+  background:#fffdf8; color:#24312e; text-align:left;
+  font:500 12px/1.4 ui-rounded,"SF Pro Rounded","PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.dir-c, .dir-c * { box-sizing:border-box; }
+.dir-c svg { display:block; flex:none; }
+.dir-c .dc-bar, .dir-c .dc-brand, .dir-c .dc-project, .dir-c .dc-nav,
+.dir-c .dc-start, .dir-c .dc-name, .dir-c .dc-section, .dir-c .dc-more,
+.dir-c .dc-state, .dir-c .dc-icon { display:flex; align-items:center; }
+.dir-c .dc-bar { height:52px; }
+.dir-c .dc-brand { gap:6px; font-size:17px; font-weight:800; letter-spacing:-.65px; }
+.dir-c .dc-project { gap:6px; margin-left:14px; padding-left:14px; height:18px; border-left:1px solid #dcded7; font-size:13px; font-weight:600; }
+.dir-c .dc-nav { margin-left:auto; gap:17px; color:#626962; }
+.dir-c .dc-current { background:#e1f2e8; color:#1e6049; padding:5px 12px; border-radius:16px; font-weight:700; }
+.dir-c .dc-portrait { margin-left:20px; }
+.dir-c .dc-gallery { display:grid; grid-template-columns:344px 214px; grid-template-rows:72px 72px; gap:8px 10px; }
+.dir-c .dc-tile { position:relative; isolation:isolate; border-radius:16px; overflow:hidden; padding:15px 0 0 16px; }
+.dir-c .dc-main { grid-row:span 2; padding:21px 0 0 20px; background:#c9eedc; color:#153f34; }
+.dir-c .dc-review { background:#ffe3c9; color:#60371f; }
+.dir-c .dc-arch { background:#e8e2fa; color:#403663; }
+.dir-c .dc-art { position:absolute; right:0; bottom:0; z-index:-1; }
+.dir-c .dc-name { gap:6px; font-size:16px; font-weight:750; line-height:22px; }
+.dir-c .dc-main .dc-name { font-size:24px; line-height:32px; font-weight:800; letter-spacing:.3px; }
+.dir-c .dc-caption { display:block; margin-top:3px; line-height:17px; opacity:.85; }
+.dir-c .dc-main .dc-caption { font-size:13px; margin-top:5px; }
+.dir-c .dc-start { width:98px; height:30px; margin-top:24px; justify-content:center; gap:9px; background:#184e40; color:#fffef7; font-weight:650; border-radius:18px; }
+.dir-c .dc-section { height:34px; margin:5px 3px 0; justify-content:space-between; font-size:15px; font-weight:750; }
+.dir-c .dc-more { font-size:12px; font-weight:500; gap:4px; color:#57665e; }
+.dir-c .dc-row { height:29px; display:grid; align-items:center; grid-template-columns:30px 1fr 87px 80px; margin:0 3px; }
+.dir-c .dc-row + .dc-row { border-top:1px solid #eeeee7; }
+.dir-c .dc-icon { width:21px; height:21px; justify-content:center; border-radius:7px; }
+.dir-c .dc-stack { background:#eee9fc; color:#695399; }
+.dir-c .dc-branch { background:#ffead9; color:#ae592d; }
+.dir-c .dc-state { gap:5px; }
+.dir-c .dc-running { color:#685496; }
+.dir-c .dc-done { color:#26725a; }
+.dir-c .dc-time { text-align:right; color:#70766f; }
+</style>
+<style>
+.dir-d, .dir-d * {
+  box-sizing: border-box;
+}
+.dir-d {
+  width: 600px;
+  height: 310px;
+  padding: 0 24px;
+  overflow: hidden;
+  background: #fdfcf8;
+  color: #20211e;
+  font: 400 14px/1.5 "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  text-align: left;
+  letter-spacing: normal;
+  -webkit-font-smoothing: antialiased;
+}
+.dir-d .d-head, .dir-d .d-foot, .dir-d .d-inline {
+  display: flex;
+  align-items: center;
+}
+.dir-d .d-head, .dir-d .d-foot {
+  justify-content: space-between;
+  position: relative;
+}
+.dir-d .d-head {
+  height: 56px;
+}
+.dir-d .d-head::after, .dir-d .d-foot::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: currentColor;
+  transform: scaleY(.65);
+}
+.dir-d .d-foot::before {
+  inset: 0 0 auto;
+}
+.dir-d .d-inline {
+  gap: 8px;
+  white-space: nowrap;
+}
+.dir-d .d-brand {
+  font: 700 30px/36px "Baskerville", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  letter-spacing: -1.35px;
+}
+.dir-d .d-studio {
+  margin: 4px 0 0 6px;
+  padding-left: 13px;
+  border-left: 1px solid #b5b5ad;
+  font: 500 12px/14px Arial, sans-serif;
+  letter-spacing: 1.6px;
+}
+.dir-d .d-index, .dir-d .d-read {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: .5px;
+}
+.dir-d .d-spread {
+  display: grid;
+  grid-template-columns: 260px 270px;
+  gap: 22px;
+  height: 205px;
+  align-items: center;
+}
+.dir-d .d-meta, .dir-d .d-fig-no {
+  font: 400 12px/16px "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  letter-spacing: .55px;
+}
+.dir-d .d-meta {
+  color: #62635c;
+  gap: 11px;
+}
+.dir-d .d-meta::before {
+  content: "";
+  width: 16px;
+  height: 1px;
+  background: currentColor;
+  order: 1;
+}
+.dir-d .d-date {
+  order: 2;
+}
+.dir-d .d-title {
+  margin: 8px 0 9px;
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 39px;
+  letter-spacing: 1px;
+}
+.dir-d .d-summary {
+  color: #41423d;
+  font-size: 14px;
+  line-height: 23px;
+  letter-spacing: .2px;
+}
+.dir-d .d-read {
+  margin-top: 14px;
+  line-height: 20px;
+  gap: 10px;
+}
+.dir-d svg {
+  display: block;
+  flex: none;
+}
+.dir-d .d-map text {
+  fill: currentColor;
+  stroke: none;
+  font-size: 12px;
+  font-weight: 500;
+}
+.dir-d .d-caption {
+  justify-content: center;
+  margin-top: 6px;
+  color: #555650;
+  font-size: 12px;
+  line-height: 18px;
+  letter-spacing: .6px;
+  gap: 10px;
+}
+.dir-d .d-foot {
+  height: 49px;
+  font-weight: 500;
+  letter-spacing: .6px;
+}
+</style>
+</head><body><main><header><strong>DevStudio · 方向样机</strong><span>用于选择设计方向，并非最终页面。确认后进入实现。</span></header>
+<div class="tuning" data-qmdp-dials><label>视觉冒险度<input type="range" data-qmdp-dial="variance" min="1" max="10" value="5"><output data-qmdp-output="variance">5</output></label><label>动效强度<input type="range" data-qmdp-dial="motion" min="1" max="10" value="3"><output data-qmdp-output="motion">3</output></label><label>信息密度<input type="range" data-qmdp-dial="density" min="1" max="10" value="6"><output data-qmdp-output="density">6</output></label></div>
+<div class="choices"><article class="sheet" data-design-option="A" data-name="轻盈工作台"><div class="viewport"><div class="stage" inert>
+<div class="dir-a">
+  <div class="rail">
+    <span class="brand">
+      <svg viewBox="0 0 28 28" aria-hidden="true">
+        <path fill="#2777f5" d="M3 4.5A2.5 2.5 0 0 1 5.5 2h8.2c1.2 0 2.4.5 3.3 1.4l8.9 9a2.3 2.3 0 0 1 0 3.2l-8.9 9a4.7 4.7 0 0 1-3.3 1.4H5.5A2.5 2.5 0 0 1 3 23.5Z"/>
+        <path fill="#154ac7" d="M3 23.5V4.4L12.6 14l-9 11.1a2.5 2.5 0 0 1-.6-1.6Z"/>
+        <path fill="#72c0ff" d="M3.6 25.1 14.7 14h11.9c0 .6-.2 1.2-.7 1.6l-8.9 9a4.7 4.7 0 0 1-3.3 1.4H5.5a2.5 2.5 0 0 1-1.9-.9Z"/>
+        <path fill="white" d="M8 8h5l6 6-6 6H8l6-6Z"/>
+      </svg>
+      DevStudio
+    </span>
+    <span class="nav-item current">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/></svg>
+      工作台
+    </span>
+    <span class="nav-item">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3.5 9a9 9 0 1 1 .4 7M12 7v5l3.5 2"/></svg>
+      任务历史
+    </span>
+    <span class="nav-item">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 2h18"/></svg>
+      项目管理
+    </span>
+    <span class="account">
+      <span class="avatar">林</span>林知远
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 2-.8 2.5-2.1 1.2-2.6-.5-2 3.6L4.3 11v2l-1.8 2.2 2 3.6 2.6-.5 2.1 1.2.8 2.5h4l.8-2.5 2.1-1.2 2.6.5 2-3.6-1.8-2.2v-2l1.8-2.2-2-3.6-2.6.5-2.1-1.2L14 2Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+    </span>
+  </div>
+  <div class="work">
+    <div class="top">
+      <span class="title">工作台</span>
+      <span class="project">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5a2 2 0 0 1 2-2h12v18H7a2 2 0 0 1 0-4h12M9 7v5l2-1.5 2 1.5V7"/></svg>
+        nebula-web
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </span>
+    </div>
+    <div class="modes">
+      <span class="mode selected">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M5 7.5v9M19 16.5V9a4 4 0 0 0-4-4h-4m3-3-3 3 3 3"/></svg>
+        PR 审查
+      </span>
+      <span class="mode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6Zm0 0v14"/></svg>
+        入职学习
+      </span>
+      <span class="mode">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="6" rx="1.5"/><rect x="2" y="15" width="7" height="6" rx="1.5"/><rect x="15" y="15" width="7" height="6" rx="1.5"/><path d="M12 8v3.5M5.5 15v-3.5h13V15"/></svg>
+        架构治理
+      </span>
+    </div>
+    <div class="editor">
+      <span class="hint">粘贴 Git Diff，或拖入 .diff 文件…</span>
+      <div class="actions">
+        <span class="attach">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 13 6.4-6.4a2.2 2.2 0 0 1 3.1 3.1l-8.3 8.4a4.2 4.2 0 0 1-6-6L13 3.4a6 6 0 0 1 8.5 8.5l-8.8 8.8"/></svg>
+          添加文件
+        </span>
+        <span class="run">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.6c0-1 1.1-1.6 2-1.1l8.3 5.4a1.3 1.3 0 0 1 0 2.2l-8.3 5.4c-.9.5-2-.1-2-1.1Z"/></svg>
+          运行审查
+        </span>
+      </div>
+    </div>
+    <div class="recent">
+      <span class="recent-title">最近任务</span>
+      <span class="more">查看全部<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></span>
+    </div>
+    <div class="task">
+      <span class="task-name">
+        <span class="kind"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M5 7.5v9M19 16.5V9a4 4 0 0 0-4-4h-4m3-3-3 3 3 3"/></svg></span>
+        PR #284 · 修复登录重定向
+      </span>
+      <span class="state"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" opacity=".24"/><path d="M12 3a9 9 0 0 1 6.4 15.4" stroke-width="2.5"/></svg>审查中</span>
+      <span class="time">刚刚</span>
+    </div>
+    <div class="task">
+      <span class="task-name">
+        <span class="kind graph"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="6" rx="1.5"/><rect x="2" y="15" width="7" height="6" rx="1.5"/><rect x="15" y="15" width="7" height="6" rx="1.5"/><path d="M12 8v3.5M5.5 15v-3.5h13V15"/></svg></span>
+        订单服务依赖分析
+      </span>
+      <span class="state done"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>已完成</span>
+      <span class="time">18 分钟前</span>
+    </div>
+  </div>
+</div>
+</div></div><button class="qmdp-pick-button">选择 A · 轻盈工作台<span>推荐</span></button></article>
+<article class="sheet" data-design-option="B" data-name="双栏审查台"><div class="viewport"><div class="stage" inert>
+<div class="dir-b">
+  <div class="row top">
+    <svg class="mint" width="21" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M7 5 1.5 11 7 17M15 5l5.5 6-5.5 6M13.3 2.5 8.7 19.5" stroke-width="2.5"/></svg>
+    <span class="brand">DevStudio</span>
+    <span class="divider"></span>
+    <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5a1.5 1.5 0 0 1 1.5-1.5H8L10 6h6.5A1.5 1.5 0 0 1 18 7.5v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></svg>
+    <span class="project">atlas-api</span>
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+    <span class="row branch">
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="3" r="1.8"/><circle cx="4" cy="13" r="1.8"/><circle cx="12" cy="4" r="1.8"/><path d="M4 5v6m8-5c0 5-8 2-8 5"/></svg>
+      feat/user-cache
+    </span>
+    <span class="row tools push">
+      <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><rect x="1.5" y="2.5" width="15" height="13" rx="2"/><path d="M10 3v12"/></svg>
+      <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h4m4 0h6M2 13h8m4 0h2"/><circle cx="8" cy="5" r="2"/><circle cx="12" cy="13" r="2"/></svg>
+    </span>
+  </div>
+  <div class="desk">
+    <div class="editor">
+      <div class="row tabs">
+        <span class="row tab"><span class="ts">TS</span>cache.ts<svg class="close" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m3 3 6 6m0-6L3 9"/></svg></span>
+        <span class="mint push">+5</span><span class="rose">−1</span>
+      </div>
+      <div class="row hunk"><svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path d="m3 5 3-3 3 3M3 9l3 3 3-3"/></svg>@@ -16,4 +16,8 @@</div>
+      <div class="line"><span class="n">16</span><span class="n">16</span><span></span><span class="src"><span class="kw">async function</span> <span class="fn">loadUser</span>(id: <span class="mint">string</span>) {</span></div>
+      <div class="line"><span class="n">17</span><span class="n">17</span><span></span><span class="src">  <span class="kw">const</span> key = <span class="str">`user:${id}`</span>;</span></div>
+      <div class="line del"><span class="n">18</span><span></span><span class="sign">−</span><span class="src">  <span class="kw">return</span> db.<span class="fn">get</span>(id);</span></div>
+      <div class="line add"><span></span><span class="n">18</span><span class="sign">+</span><span class="src">  <span class="kw">const</span> hit = <span class="kw">await</span> cache.<span class="fn">get</span>(key);</span></div>
+      <div class="line add"><span></span><span class="n">19</span><span class="sign">+</span><span class="src">  <span class="kw">if</span> (hit) <span class="kw">return</span> hit;</span></div>
+      <div class="line add"><span></span><span class="n">20</span><span class="sign">+</span><span class="src">  <span class="kw">const</span> user = <span class="kw">await</span> db.<span class="fn">get</span>(id);</span></div>
+      <div class="line add flag"><span></span><span class="n">21</span><span class="sign">+</span><span class="src">  <span class="kw">await</span> cache.<span class="fn">set</span>(key, user);</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 2.6a1.4 1.4 0 0 1 2.4 0l5.4 9.5a1.3 1.3 0 0 1-1.2 2H2.6a1.3 1.3 0 0 1-1.2-2Z M8 6v3m0 2.4v.1"/></svg></div>
+      <div class="line add"><span></span><span class="n">22</span><span class="sign">+</span><span class="src">  <span class="kw">return</span> user;</span></div>
+      <div class="line"><span class="n">19</span><span class="n">23</span><span></span><span class="src">}</span></div>
+    </div>
+    <div class="review">
+      <div class="row review-head">
+        <svg class="mint" width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><path d="M7.5 2.5C8.4 7 9.7 8.3 14 9.5 9.7 10.5 8.4 12 7.5 16.5 6.4 12 5.1 10.5 1 9.5 5.1 8.3 6.4 7 7.5 2.5Z M14.5 1v4m-2-2h4"/></svg>
+        AI 审查
+        <span class="row elapsed push"><svg class="mint" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="m5 8 2 2 4-4"/></svg>2.4s</span>
+      </div>
+      <div class="report">
+        <div class="row verdict">建议修改<span class="count push">1 处风险</span></div>
+        <div class="row issue">
+          <span class="row level"><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 2.6a1.4 1.4 0 0 1 2.4 0l5.4 9.5a1.3 1.3 0 0 1-1.2 2H2.6a1.3 1.3 0 0 1-1.2-2Z M8 6v3m0 2.4v.1"/></svg>中风险</span>
+          <span class="loc">cache.ts:21</span>
+        </div>
+        <div class="issue-title">缓存未设置过期时间</div>
+        <div class="detail">用户资料更新后仍可能读到旧值。<br>建议将缓存有效期设为 5 分钟。</div>
+        <div class="row actions">
+          <span class="row action primary"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="m1.5 12.5 9-9 2 2-9 9ZM8 6l2 2M4 1v4M2 3h4m7 6v4m-2-2h4"/></svg>应用修复</span>
+          <span class="row action">忽略</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="row status">
+    <span class="row"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="3" r="1.7"/><circle cx="3" cy="13" r="1.7"/><circle cx="13" cy="13" r="1.7"/><path d="M3 5v6m10 0V6a3 3 0 0 0-3-3H8m2-2L8 3l2 2"/></svg>PR #128</span>
+    <span>1 个文件已变更</span>
+    <span class="push">UTF-8</span><span>TypeScript</span>
+    <span class="row mint"><span class="dot"></span>AI 在线</span>
+  </div>
+</div>
+</div></div><button class="qmdp-pick-button">选择 B · 双栏审查台</button></article>
+<article class="sheet" data-design-option="C" data-name="项目画廊"><div class="viewport"><div class="stage" inert>
+<div class="dir-c">
+  <div class="dc-bar">
+    <span class="dc-brand">
+      <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#20765c" d="M11.3 11.3H6A5.3 5.3 0 1 1 11.3 6Z"/>
+        <path fill="#fbac71" d="M12.7 11.3V6a5.3 5.3 0 1 1 5.3 5.3Z"/>
+        <path fill="#ac99df" d="M12.7 12.7H18a5.3 5.3 0 1 1-5.3 5.3Z"/>
+        <path fill="#64c7a1" d="M11.3 12.7V18A5.3 5.3 0 1 1 6 12.7Z"/>
+      </svg>
+      DevStudio
+    </span>
+    <span class="dc-project">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#52675d" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true">
+        <path d="m8 1 6.2 3.5v7L8 15l-6.2-3.5v-7Z M1.8 4.5 8 8l6.2-3.5M8 8v7"/>
+      </svg>
+      atlas-web
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg>
+    </span>
+    <div class="dc-nav">
+      <span class="dc-current">工作台</span><span>任务记录</span><span>项目设置</span>
+    </div>
+    <svg class="dc-portrait" width="27" height="27" viewBox="0 0 28 28" aria-hidden="true">
+      <circle cx="14" cy="14" r="14" fill="#f9deb8"/>
+      <path fill="#293e39" d="M5 14c0-7 3-11 9-11s9 5 9 12c0 4-3 6-9 6S5 20 5 14"/>
+      <path fill="#489b7a" d="M4 23.8c2-4 6-5.5 10-5.5s8 1.5 10 5.5a14 14 0 0 1-20 0"/>
+      <path fill="#ffbb91" d="M8 11q5 0 8-4 1 3 4 4v2q0 4-4 5v2q-2 2-4 0v-2q-4-1-4-5Z"/>
+      <path d="M11.5 12v1m5-1v1m-4 2q1.5 1.7 3 0" stroke="#293e39" fill="none" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <div class="dc-gallery">
+    <div class="dc-tile dc-main">
+      <span class="dc-name">项目入职</span>
+      <span class="dc-caption">梳理代码，生成上手指南</span>
+      <span class="dc-start">立即开始
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" aria-hidden="true"><path d="M2 8h12m-5-5 5 5-5 5"/></svg>
+      </span>
+      <svg class="dc-art" width="184" height="152" viewBox="0 0 184 152" aria-hidden="true">
+        <path fill="#afe3ca" d="M184 30c-38-2-72 20-78 61-3 20-12 28-32 31-27 3-44 13-52 30h162Z"/>
+        <path d="M61 29C94-6 183 10 157 76" fill="none" stroke="#5da98d" stroke-width="1.4" stroke-dasharray="3 5" stroke-linecap="round"/>
+        <ellipse cx="97" cy="131" rx="67" ry="7" fill="#87cdb0"/>
+        <path fill="#439d7d" d="M52 124C24 120 14 108 9 93c17-2 35 11 43 31M44 122C22 108 20 83 28 72c12 10 18 28 16 50"/>
+        <path fill="#297961" d="M130 126c5-28 25-49 44-51 1 19-21 43-44 51"/>
+        <path fill="#5aba90" d="M136 125c11-18 32-25 45-22-5 16-25 23-45 22"/>
+        <path fill="#ffad67" d="m47 14 4 9 9-6-1 11 11-1-7 9 9 5-11 3 5 10-10-3-1 10-7-8-6 8-2-10-10 3 5-10-11-3 9-6-7-8 11 1-1-11 9 6Z"/>
+        <g transform="rotate(-7 93 86)">
+          <path fill="#216a56" d="M34 116V56q0-7 7-7h30q4 0 7 4l4 5h56q8 0 8 8v51q0 8-8 8H43q-9 0-9-9Z"/>
+          <rect x="66" y="39" width="69" height="71" rx="6" fill="#b7a2e6" transform="rotate(18 100 74)"/>
+          <rect x="53" y="27" width="68" height="80" rx="6" fill="#fffdf0" transform="rotate(3 87 67)"/>
+          <path d="m76 40-7 6 7 6m20-12 7 6-7 6m-7-15-6 18" fill="none" stroke="#307760" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.2"/>
+          <path d="m67 62 37 2m-37 5 22 1" stroke="#cde2cf" stroke-width="3" stroke-linecap="round"/>
+          <path fill="#57bf95" d="M35 117 45 82q1-7 9-7h47q5 0 8-4l4-5q3-4 8-4h30q8 0 6 9l-12 47q-2 7-10 7H43q-10 0-8-8Z"/>
+          <path fill="#85d6ac" d="M35 117 45 82q1-7 9-7h47q5 0 8-4l4-5q3-4 8-4h30q6 0 6 5-2-2-6-2h-29q-5 0-8 4l-4 5q-3 4-8 4H55q-7 0-9 7Z"/>
+          <path d="M79 93v5m30-5v5" fill="none" stroke="#153f34" stroke-width="4.5" stroke-linecap="round"/>
+          <path d="M87 102c2 8 12 8 14 0" fill="none" stroke="#153f34" stroke-width="3" stroke-linecap="round"/>
+          <path d="M69 101h5m40 0h5" stroke="#ffbc94" stroke-width="4" stroke-linecap="round"/>
+        </g>
+        <path fill="#fffdf1" d="M150 22q1 13 13 14-12 2-13 14-2-12-14-14 12-1 14-14M13 59q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8"/>
+        <circle cx="168" cy="64" r="3" fill="#307e63"/>
+        <circle cx="23" cy="122" r="3" fill="#fffdf1"/>
+      </svg>
+    </div>
+    <div class="dc-tile dc-review">
+      <span class="dc-name">PR 审查
+        <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 11 11 3M4 3h7v7"/></svg>
+      </span>
+      <span class="dc-caption">识别代码变更风险</span>
+      <svg class="dc-art" width="96" height="72" viewBox="0 0 96 72" aria-hidden="true">
+        <path fill="#ffd0ac" d="M24 72C2 58 6 30 28 25S66 34 78 18Q89 5 96 7v65Z"/>
+        <g transform="rotate(-12 41 36)">
+          <path fill="#ed9b6b" d="M22 18q0-4 4-4h28l9 10v32q0 4-4 4H26q-4 0-4-4Z"/>
+          <path fill="#fffdf3" d="M19 15q0-4 4-4h28l9 10v32q0 4-4 4H23q-4 0-4-4Z"/>
+          <path fill="#fac7a2" d="M51 11v7q0 3 3 3h6Z"/>
+          <path d="M26 23h5m-2.5-2.5v5m7-2.5h10" stroke="#449873" stroke-linecap="round" stroke-width="2.4"/>
+          <path d="M26 33h5m5 0h14" stroke="#e6754f" stroke-linecap="round" stroke-width="2.4"/>
+          <path d="M26 43h14" stroke="#e2d5c6" stroke-linecap="round" stroke-width="2.4"/>
+        </g>
+        <path d="m66 47 12 12" stroke="#733f31" stroke-width="8" stroke-linecap="round"/>
+        <circle cx="56" cy="37" r="14.5" fill="#fff5d8" stroke="#ef8750" stroke-width="5.5"/>
+        <path d="m49.5 37 4.5 4.5 8-9" fill="none" stroke="#306e56" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.3"/>
+        <path fill="#9d532e" d="M76 9q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8"/>
+        <circle cx="11" cy="45" r="2.5" fill="#ed925f"/>
+      </svg>
+    </div>
+    <div class="dc-tile dc-arch">
+      <span class="dc-name">架构治理
+        <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 11 11 3M4 3h7v7"/></svg>
+      </span>
+      <span class="dc-caption">梳理模块依赖关系</span>
+      <svg class="dc-art" width="96" height="72" viewBox="0 0 96 72" aria-hidden="true">
+        <circle cx="49" cy="44" r="36" fill="#dad0f6"/>
+        <path d="M31 17H13v18h12m44 9h13v11" stroke="#8972bb" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="3 3" fill="none"/>
+        <circle cx="13" cy="17" r="4" fill="#a38ada"/>
+        <circle cx="82" cy="56" r="4" fill="#f2a867"/>
+        <path d="M18 48v4l28 14 29-14v-4Z" fill="#554285"/>
+        <path d="m18 48 28-14 29 14-29 14Z" fill="#8269ba"/>
+        <path d="M18 36v4l28 14 29-14v-4Z" fill="#8e75c8"/>
+        <path d="m18 36 28-14 29 14-29 14Z" fill="#b29ae5"/>
+        <path d="M18 24v4l28 14 29-14v-4Z" fill="#c4b2eb"/>
+        <path d="M18 24 46 10l29 14-29 14Z" fill="#fffdf5"/>
+        <path d="m35 24 11-5.5L57 24l-11 5.5Z" fill="#a18ad9"/>
+        <path fill="#675399" d="M76 6q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8"/>
+        <path fill="#fffdf5" d="M9 47q1 5 6 6-5 1-6 6-1-5-6-6 5-1 6-6"/>
+      </svg>
+    </div>
+  </div>
+  <div class="dc-section">
+    <span>最近任务</span>
+    <span class="dc-more">查看全部
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 2 4 4-4 4"/></svg>
+    </span>
+  </div>
+  <div class="dc-row">
+    <span class="dc-icon dc-stack">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 5 8 1.8 14.5 5 8 8.2Zm0 3L8 11.2 14.5 8m-13 3L8 14.2l6.5-3.2"/></svg>
+    </span>
+    <span>分析核心模块依赖关系</span>
+    <span class="dc-state dc-running">
+      <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="7" cy="7" r="5.3" opacity=".22"/><path d="M7 1.7A5.3 5.3 0 0 1 12.3 7" stroke-linecap="round"/></svg>
+      运行中
+    </span>
+    <span class="dc-time">刚刚</span>
+  </div>
+  <div class="dc-row">
+    <span class="dc-icon dc-branch">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="3.5" cy="3.5" r="1.6"/><circle cx="3.5" cy="12.5" r="1.6"/><circle cx="12.5" cy="12.5" r="1.6"/><path d="M3.5 5.1v5.8m9 0V6q0-2.5-2.5-2.5H8m2-2-2 2 2 2"/></svg>
+    </span>
+    <span>审查 PR #128 · 优化登录流程</span>
+    <span class="dc-state dc-done">
+      <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="5.7"/><path d="m4.3 7 1.8 1.8L10 5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      已完成
+    </span>
+    <span class="dc-time">12 分钟前</span>
+  </div>
+</div>
+</div></div><button class="qmdp-pick-button">选择 C · 项目画廊</button></article>
+<article class="sheet" data-design-option="D" data-name="报告阅览室"><div class="viewport"><div class="stage" inert>
+<div class="dir-d">
+  <div class="d-head">
+    <div class="d-inline">
+      <span class="d-brand">DevStudio</span>
+      <span class="d-studio">AI STUDIO</span>
+    </div>
+    <span class="d-inline d-index">
+      <svg width="17" height="16" viewBox="0 0 17 16" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="M1 3.5h2m2 0h11M1 8h2m2 0h11M1 12.5h2m2 0h11"/>
+      </svg>
+      报告目录
+    </span>
+  </div>
+  <div class="d-spread">
+    <div>
+      <div class="d-inline d-meta"><span>NO. 024</span><span class="d-date">2026.12.22</span></div>
+      <div class="d-title">架构治理报告</div>
+      <div class="d-summary">订单与库存相互调用，形成循环依赖。<br>建议以库存变更事件替代反向调用，<br>让两个模块可以独立发布。</div>
+      <span class="d-inline d-read">阅读全文
+        <svg width="25" height="12" viewBox="0 0 25 12" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+          <path d="M0 6h23m-5-5 5 5-5 5"/>
+        </svg>
+      </span>
+    </div>
+    <div>
+      <svg class="d-map" width="270" height="146" viewBox="0 0 270 146" fill="none" stroke="currentColor" stroke-linejoin="round" role="img" aria-label="网关分别调用订单和库存，两个模块相互调用，并分别访问存储层。">
+        <g stroke-width=".7" opacity=".32" stroke-dasharray="2 3">
+          <path d="m12 45 176 97M82 142l176-97M12 99 188 2M82 2l176 97"/>
+          <path d="M135 1v143M21 71h228M58 32v80m154-80v80"/>
+          <path d="m25 71 110-61 110 61-110 61Z"/>
+        </g>
+        <path d="M22 21h8m-4-4v8m214-4h8m-4-4v8M22 122h8m-4-4v8m214-4h8m-4-4v8" opacity=".55" stroke-width=".8"/>
+        <g stroke-width="1.15">
+          <path d="M118 34 74 58m78-24 44 24M74 85l44 24m78-24-44 24"/>
+          <path d="M88 66h94m0 11H88" stroke-width="1.5"/>
+        </g>
+        <g fill="currentColor" stroke="none">
+          <path d="m72 59 5-6 2.5 4.5ZM198 59l-5-6-2.5 4.5ZM120 110l-7.5-1.5L115 104Zm30 0 7.5-1.5-2.5-4.5Z"/>
+          <path d="m184 66-8-3.5v7ZM86 77l8 3.5v-7Z"/>
+        </g>
+        <g transform="translate(135 19)">
+          <path fill="#fdfcf8" d="M-23 0 0-12 23 0v13L0 25l-23-12Z"/>
+          <path fill="#e3e3db" d="M0 12 23 0v13L0 25Z"/>
+          <path d="M-23 0 0 12m-23-8L0 16 23 4M-23 9 0 21 23 9" stroke-width=".8"/>
+          <path fill="currentColor" d="m-8 0 8-4 8 4-8 4Z"/>
+        </g>
+        <g transform="translate(58 64)">
+          <path fill="#fdfcf8" d="M-23 0 0-12 23 0v15L0 27l-23-12Z"/>
+          <path fill="currentColor" d="M-23 0 0-12 23 0v15L0 27V12Z"/>
+          <path stroke="#fdfcf8" stroke-width=".8" d="m4 15 15-8M4 19l15-8"/>
+          <path stroke-width=".75" d="M-20 4v9m3-7.5v9m3-7.5v9m3-7.5v9m3-7.5v9m3-7.5v9"/>
+        </g>
+        <g transform="translate(212 64)">
+          <path fill="#fdfcf8" d="M-23 0 0-12 23 0v15L0 27l-23-12Z"/>
+          <path fill="currentColor" d="M-23 0 0-12 23 0v15L0 27V12Z"/>
+          <path stroke="#fdfcf8" stroke-width=".8" d="m4 15 15-8M4 19l15-8"/>
+          <path stroke-width=".75" d="M-20 4v9m3-7.5v9m3-7.5v9m3-7.5v9m3-7.5v9m3-7.5v9"/>
+        </g>
+        <g transform="translate(135 114)">
+          <path fill="#fdfcf8" d="M-23 0 0-12 23 0v15L0 27l-23-12Z"/>
+          <path fill="#e3e3db" d="M0 12 23 0v15L0 27Z"/>
+          <path d="M-23 0 0 12m-23-7L0 17 23 5M-23 10 0 22 23 10"/>
+          <path d="m-11-2 8-4m-4 6 8-4m-4 6 8-4M1 4l8-4" stroke-width=".8"/>
+        </g>
+        <text x="166" y="24">网关</text>
+        <text x="4" y="76">订单</text>
+        <text x="242" y="76">库存</text>
+        <text x="166" y="126">存储层</text>
+      </svg>
+      <div class="d-inline d-caption"><span class="d-fig-no">FIG. 01</span>模块依赖关系</div>
+    </div>
+  </div>
+  <div class="d-foot">
+    <span class="d-inline">
+      <svg width="19" height="19" viewBox="0 0 19 19" fill="none" stroke="currentColor" stroke-width="1.15" aria-hidden="true">
+        <circle cx="9.5" cy="9.5" r="8.5"/>
+        <path d="M5 9.5h9M9.5 5v9"/>
+      </svg>
+      新建任务
+    </span>
+    <svg width="24" height="16" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+      <path d="M22 1v10H2m5-5-5 5 5 4.5"/>
+    </svg>
+  </div>
+</div>
+</div></div><button class="qmdp-pick-button">选择 D · 报告阅览室</button></article></div><output id="status"></output>
+<div class="details"><p><b>A · 轻盈工作台</b>冷灰与蓝色、简洁黑体、宽输入区。推荐：三种任务都能直接发起，空闲时无需给日志和结果留空。</p><p><b>B · 双栏审查台</b>石墨底与薄荷色、等宽代码。适合边读变更边核对报告，窄屏分步浏览。</p><p><b>C · 项目画廊</b>浅色插图与圆润字形。优先引导新人发现常用任务，输入需多一步。</p><p><b>D · 报告阅览室</b>暖白纸面与衬线刊头。优先阅读依赖图和治理建议，新建任务退居次位。</p></div>可按 1–4 选择，也可在确认时写下混搭建议。三个滑块分别调整视觉变化幅度、反馈动效和内容疏密。
+<dialog><form method="dialog"><strong id="choice"></strong><textarea aria-label="调整建议" placeholder="可选：写下调整建议" rows="3"></textarea><button value="cancel">取消</button> <button value="copy">确认并复制</button></form></dialog></main>
+<script>
+const sliders=[...document.querySelectorAll('input[type=range]')];
+for (const slider of sliders) slider.oninput=()=>slider.nextElementSibling.value=slider.value;
+const cards=[...document.querySelectorAll('.sheet')]; const dialog=document.querySelector('dialog');
+function pick(card){if(window.qiaomuDesignSelect||dialog.open)return;cards.forEach(c=>c.classList.toggle('picked',c===card));document.querySelector('#choice').textContent='选 '+card.dataset.designOption+' · '+card.dataset.name+'，'+sliders.map(s=>s.parentNode.firstChild.textContent+' '+s.value).join(' / ');dialog.showModal()}
+cards.forEach(c=>c.addEventListener('click',()=>pick(c)));
+document.addEventListener('keydown',e=>{if(/^[1-4]$/.test(e.key)&&!e.target.matches('input, textarea'))pick(cards[+e.key-1])});
+dialog.onclose=async()=>{if(dialog.returnValue!=='copy')return;const text=document.querySelector('#choice').textContent+' '+dialog.querySelector('textarea').value;document.querySelector('#status').textContent='静态文件不会自动回传，请在对话中发送：'+text;await navigator.clipboard?.writeText(text).catch(()=>{})};
+if(!CSS.supports('transform','scale(calc(100cqw / 600px))')){const ro=new ResizeObserver(entries=>entries.forEach(e=>e.target.firstElementChild.style.transform='scale('+e.contentRect.width/600+')'));document.querySelectorAll('.viewport').forEach(el=>ro.observe(el))}
+</script></body></html>

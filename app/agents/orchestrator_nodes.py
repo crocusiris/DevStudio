@@ -123,28 +123,36 @@ class ReporterAgent:
         lines.append("")
 
         if wf == "pr_review" and review:
+            verdict = review.get("verdict") or "UNAVAILABLE"
             lines.extend(
                 [
                     "## 1. PR 变更风险审查结论",
-                    f"- **审核判定 (Verdict)**: `{review.get('verdict', 'APPROVE')}`",
+                    f"- **审核判定 (Verdict)**: `{verdict}`",
                     f"- **变更文件数**: {len(review.get('changed_files', []))} (+{review.get('added_line_count', 0)} / -{review.get('removed_line_count', 0)})",
                     f"- **变更符号**: {', '.join(review.get('changed_symbols', [])[:10]) or '无'}",
                     f"- **下游调用链波及文件**: {len(review.get('impacted_callers', []))}",
                     "",
-                    "### 风险发现",
                 ]
             )
-            for f in review.get("findings", []) or []:
-                lines.append(f"- **[{f.get('severity', 'info').upper()}] {f.get('title')}** (`{f.get('file', '*')}`) — {f.get('recommendation')}")
-            if not review.get("findings"):
-                lines.append("- 未发现高风险静态规则违规。")
-            lines.append("")
-            lines.append("### 测试缺口")
-            for gap in review.get("test_gaps", []) or []:
-                lines.append(f"- `{gap['file']}`: {gap['reason']}")
-            if not review.get("test_gaps"):
-                lines.append("- 变更文件已具备对应测试覆盖或无源码变更。")
-            lines.append("")
+            if review.get("diff_error"):
+                lines.append(f"- **差异读取失败**: {review.get('diff_error')}")
+                lines.append("")
+            if verdict in {"NO_CHANGES", "UNAVAILABLE"}:
+                lines.append("本次没有可审查的有效变更，因此不给出通过结论。")
+                lines.append("")
+            else:
+                lines.append("### 风险发现")
+                for f in review.get("findings", []) or []:
+                    lines.append(f"- **[{f.get('severity', 'info').upper()}] {f.get('title')}** (`{f.get('file', '*')}`) — {f.get('recommendation')}")
+                if not review.get("findings"):
+                    lines.append("- 未发现高风险静态规则违规。")
+                lines.append("")
+                lines.append("### 测试缺口")
+                for gap in review.get("test_gaps", []) or []:
+                    lines.append(f"- `{gap['file']}`: {gap['reason']}")
+                if not review.get("test_gaps"):
+                    lines.append("- 变更文件已具备对应测试覆盖或无源码变更。")
+                lines.append("")
 
         elif wf == "onboarding" and onboarding:
             lines.extend(
@@ -188,6 +196,14 @@ class ReporterAgent:
             if not analysis.get("findings"):
                 lines.append("- 当前仓库架构边界清晰，未发现显著耦合漂移。")
             lines.append("")
+            checks = analysis.get("standard_checks") or []
+            if checks:
+                lines.append("### 团队规范核对")
+                for check in checks:
+                    compliant = check.get("compliant")
+                    label = "合规" if compliant is True else "不合规" if compliant is False else "未评估"
+                    lines.append(f"- **{check.get('standard')}**: {label}。{check.get('notes', '')}")
+                lines.append("")
 
         if rag_res.get("hits") or rag_res.get("memories"):
             lines.append("## 2. 引用的项目知识与长期记忆")

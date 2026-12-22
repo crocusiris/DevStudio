@@ -74,7 +74,8 @@ class MultiAgentOrchestrator:
         self.supervisor = SupervisorAgent(llm_provider, policy_engine=harness.policy)
         self.reporter = ReporterAgent(llm_provider)
 
-    def _build_graph(self, start_from: str = "planner"):
+    def _build_graph(self, start_from: str = "planner", current: dict[str, str] | None = None):
+        current = current if current is not None else {"node": start_from}
         builder = StateGraph(MultiAgentState)
 
         def node_planner(state: MultiAgentState) -> MultiAgentState:
@@ -273,14 +274,20 @@ class MultiAgentOrchestrator:
             self.harness.events.append(tid, "node_completed", node_name="reporter", payload={"artifact_id": art["id"]})
             return {**state, "report": rep, "paused_for_approval": False, "completed_nodes": completed}
 
-        builder.add_node("planner", node_planner)
-        builder.add_node("analyzer", node_analyzer)
-        builder.add_node("reviewer", node_reviewer)
-        builder.add_node("rag_agent", node_rag_agent)
-        builder.add_node("onboarding", node_onboarding)
-        builder.add_node("supervisor", node_supervisor)
-        builder.add_node("approval_gate", node_approval_gate)
-        builder.add_node("reporter", node_reporter)
+        def track(name: str, fn):
+            def wrapped(state: MultiAgentState) -> MultiAgentState:
+                current["node"] = name
+                return fn(state)
+            return wrapped
+
+        builder.add_node("planner", track("planner", node_planner))
+        builder.add_node("analyzer", track("analyzer", node_analyzer))
+        builder.add_node("reviewer", track("reviewer", node_reviewer))
+        builder.add_node("rag_agent", track("rag_agent", node_rag_agent))
+        builder.add_node("onboarding", track("onboarding", node_onboarding))
+        builder.add_node("supervisor", track("supervisor", node_supervisor))
+        builder.add_node("approval_gate", track("approval_gate", node_approval_gate))
+        builder.add_node("reporter", track("reporter", node_reporter))
 
         builder.add_edge(START, start_from)
         builder.add_edge("planner", "analyzer")
@@ -388,24 +395,48 @@ class MultiAgentOrchestrator:
         task = self.harness.get_task(task_id)
         if not task:
             raise ValueError(f"Task '{task_id}' not found")
+        if task.get("workflow_type") == "custom_workflow":
+            raise ValueError("Custom workflow tasks cannot be retried from the business graph")
+        if task.get("status") in {"waiting_approval", "rejected"}:
+            raise ValueError("Retry cannot bypass a pending or rejected approval")
+        if any(item.get("status") == "pending" for item in task.get("approvals") or []):
+            raise ValueError("Retry cannot bypass a pending approval")
+        if task.get("status") not in {"failed", "completed"}:
+            raise ValueError("Only failed or completed tasks can be retried")
         cp = task.get("checkpoint") or {}
         state = dict(cp.get("state") or task.get("state") or {})
+        live = task.get("state") or {}
+        for key in ("approval_status", "approval_reviewer", "approval_comment"):
+            if live.get(key):
+                state[key] = live[key]
         if not state:
             raise ValueError("Task has no resumable state")
-        target = node_name or task.get("pending_node") or cp.get("node_name") or "planner"
-        valid_nodes = {"planner", "analyzer", "reviewer", "rag_agent", "onboarding", "supervisor", "reporter"}
-        if target not in valid_nodes:
+        allowed = {
+            "pr_review": {"planner", "analyzer", "reviewer", "rag_agent", "supervisor", "reporter"},
+            "onboarding": {"planner", "analyzer", "rag_agent", "onboarding", "supervisor", "reporter"},
+            "architecture_governance": {"planner", "analyzer", "rag_agent", "supervisor", "reporter"},
+        }.get(task.get("workflow_type"), set())
+        if node_name:
+            target = node_name
+        elif task.get("status") == "failed":
+            target = task.get("pending_node") or cp.get("node_name") or "planner"
+        else:
             target = "reporter"
+        if target not in allowed:
+            raise ValueError(f"Node '{target}' cannot be retried for this workflow")
         self.harness.record_retry(task_id, target, actor=actor)
         self.harness.update_state(task_id, state=state, status="running", pending_node=None, error=None)
         return self._run_graph(task_id, state, start_from=target)
 
     def _run_graph(self, task_id: str, state: MultiAgentState, start_from: str) -> dict[str, Any]:
-        graph = self._build_graph(start_from=start_from)
+        current = {"node": start_from}
+        graph = self._build_graph(start_from=start_from, current=current)
         try:
             final_state = graph.invoke(state)
             if not final_state.get("paused_for_approval"):
                 self.harness.complete_task(task_id, dict(final_state))
         except Exception as exc:
-            self.harness.fail_task(task_id, dict(state), error=str(exc), node_name=start_from)
+            latest = self.harness.get_task(task_id) or {}
+            checkpoint_state = dict((latest.get("checkpoint") or {}).get("state") or state)
+            self.harness.fail_task(task_id, checkpoint_state, error=str(exc), node_name=current["node"])
         return self.harness.get_task(task_id) or {}

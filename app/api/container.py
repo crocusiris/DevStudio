@@ -149,34 +149,31 @@ class ServiceContainer:
             return str(Path(repo_path).expanduser().resolve())
         if project_id:
             proj = self.projects.get(project_id)
-            if proj:
-                return proj["root_path"]
-        projects = self.projects.list_all()
-        if projects:
-            return projects[0]["root_path"]
-        return str(self.settings.project_root)
+            if not proj:
+                raise ValueError(f"Project '{project_id}' not found")
+            return proj["root_path"]
+        return str(Path(self.settings.project_root).resolve())
 
     def system_status(self) -> dict[str, Any]:
-        counts = {
-            "projects": int((self.db.fetchone("SELECT COUNT(*) AS c FROM projects") or {"c": 0})["c"]),
-            "tasks": int((self.db.fetchone("SELECT COUNT(*) AS c FROM harness_tasks") or {"c": 0})["c"]),
-            "pending_approvals": int(
-                (self.db.fetchone("SELECT COUNT(*) AS c FROM harness_approvals WHERE status = 'pending'") or {"c": 0})["c"]
-            ),
-            "workflows": int((self.db.fetchone("SELECT COUNT(*) AS c FROM workflows") or {"c": 0})["c"]),
-            "rag_documents": int(
-                (self.db.fetchone("SELECT COUNT(*) AS c FROM rag_documents WHERE is_current = 1") or {"c": 0})["c"]
-            ),
-            "memories_active": int(
-                (self.db.fetchone("SELECT COUNT(*) AS c FROM memories WHERE status = 'active'") or {"c": 0})["c"]
-            ),
-            "skills": int((self.db.fetchone("SELECT COUNT(*) AS c FROM skills") or {"c": 0})["c"]),
-            "marketplace_installed": int(
-                (self.db.fetchone("SELECT COUNT(*) AS c FROM marketplace_packages WHERE status = 'installed'") or {"c": 0})["c"]
-            ),
-            "mcp_servers": int((self.db.fetchone("SELECT COUNT(*) AS c FROM mcp_servers") or {"c": 0})["c"]),
-            "llm_traces": int((self.db.fetchone("SELECT COUNT(*) AS c FROM llm_traces") or {"c": 0})["c"]),
-        }
+        row = self.db.fetchone(
+            """
+            SELECT
+              (SELECT COUNT(*) FROM projects) AS projects,
+              (SELECT COUNT(*) FROM harness_tasks) AS tasks,
+              (SELECT COUNT(*) FROM harness_approvals WHERE status = 'pending') AS pending_approvals,
+              (SELECT COUNT(*) FROM workflows) AS workflows,
+              (SELECT COUNT(*) FROM rag_documents WHERE is_current = 1) AS rag_documents,
+              (SELECT COUNT(*) FROM memories WHERE status = 'active') AS memories_active,
+              (SELECT COUNT(*) FROM skills) AS skills,
+              (SELECT COUNT(*) FROM marketplace_packages WHERE status = 'installed') AS marketplace_installed,
+              (SELECT COUNT(*) FROM mcp_servers) AS mcp_servers,
+              (SELECT COUNT(*) FROM llm_traces) AS llm_traces
+            """
+        ) or {}
+        counts = {key: int(row.get(key) or 0) for key in (
+            "projects", "tasks", "pending_approvals", "workflows", "rag_documents",
+            "memories_active", "skills", "marketplace_installed", "mcp_servers", "llm_traces",
+        )}
         return {
             "status": "ok",
             "version": "0.1.0",

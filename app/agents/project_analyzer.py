@@ -234,7 +234,7 @@ class ProjectAnalyzer:
         for std in team_standards or []:
             matched = self._evaluate_standard(std, module_list, tech_stack, has_tests)
             standard_checks.append(matched)
-            if not matched["compliant"]:
+            if matched["compliant"] is False:
                 findings.append(
                     {
                         "id": f"STD-{len(standard_checks)}",
@@ -391,4 +391,4 @@ class ProjectAnalyzer:
         if "sandbox" in low or "沙箱" in low:
             ok = "app/skills" in mod_names or "Docker" in tech_stack
             return {"standard": standard, "compliant": ok, "notes": "Sandbox module present." if ok else "No sandbox layer."}
-        return {"standard": standard, "compliant": True, "notes": "Checked via structural heuristic."}
+        return {"standard": standard, "compliant": None, "notes": "No matching structural rule; standard was not evaluated."}

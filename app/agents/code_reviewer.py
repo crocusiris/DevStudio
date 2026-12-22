@@ -65,12 +65,39 @@ class CodeReviewer:
         root = Path(repo_path).resolve()
         effective_diff = diff_text.strip()
         diff_source = "provided_diff"
+        diff_error = ""
 
-        if not effective_diff and root.exists():
-            effective_diff = self._load_git_diff(root, base_branch, target_branch)
+        if effective_diff:
+            parsed_preview = self._parse_unified_diff(effective_diff)
+            if not self._diff_is_usable(effective_diff, parsed_preview):
+                diff_error = "Provided diff is not a usable unified diff."
+        elif not root.exists():
             diff_source = "git_diff"
+            diff_error = f"Repository path does not exist: {root}"
+        else:
+            diff_source = "git_diff"
+            effective_diff, diff_error = self._load_git_diff(root, base_branch, target_branch)
+
+        if diff_error:
+            return self._unavailable_review(diff_source, diff_error, task_id)
 
         parsed = self._parse_unified_diff(effective_diff)
+        if not parsed["changed_files"] and not parsed["added_lines"] and parsed["removed_count"] == 0:
+            return {
+                "diff_source": diff_source,
+                "diff_error": "",
+                "verdict": "NO_CHANGES",
+                "risk_score": 0.0,
+                "changed_files": [],
+                "added_line_count": 0,
+                "removed_line_count": 0,
+                "changed_symbols": [],
+                "impacted_callers": [],
+                "test_gaps": [],
+                "findings": [],
+                "llm_review": "",
+                "llm_trace_id": "",
+            }
         changed_files = parsed["changed_files"]
         added_lines = parsed["added_lines"]
         changed_symbols = parsed["changed_symbols"]
@@ -177,6 +204,7 @@ class CodeReviewer:
 
         return {
             "diff_source": diff_source,
+            "diff_error": "",
             "verdict": verdict,
             "risk_score": risk_score,
             "changed_files": changed_files,
@@ -190,20 +218,43 @@ class CodeReviewer:
             "llm_trace_id": llm_res["trace_id"],
         }
 
-    def _load_git_diff(self, root: Path, base_branch: str, target_branch: str) -> str:
-        commands = [
-            ["git", "-C", str(root), "diff", f"{base_branch}...{target_branch}"],
-            ["git", "-C", str(root), "diff", "HEAD"],
-            ["git", "-C", str(root), "diff", "--cached"],
-        ]
-        for cmd in commands:
-            try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
-                if proc.returncode == 0 and proc.stdout.strip():
-                    return proc.stdout
-            except Exception:
-                continue
-        return ""
+    def _unavailable_review(self, diff_source: str, diff_error: str, task_id: str | None) -> dict[str, Any]:
+        return {
+            "diff_source": diff_source,
+            "diff_error": diff_error,
+            "verdict": "UNAVAILABLE",
+            "risk_score": 0.0,
+            "changed_files": [],
+            "added_line_count": 0,
+            "removed_line_count": 0,
+            "changed_symbols": [],
+            "impacted_callers": [],
+            "test_gaps": [],
+            "findings": [],
+            "llm_review": "",
+            "llm_trace_id": "",
+        }
+
+    def _diff_is_usable(self, diff_text: str, parsed: dict[str, Any]) -> bool:
+        if not parsed["changed_files"]:
+            return False
+        return "@@" in diff_text or bool(parsed["added_lines"]) or parsed["removed_count"] > 0
+
+    def _load_git_diff(self, root: Path, base_branch: str, target_branch: str) -> tuple[str, str]:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(root), "diff", f"{base_branch}...{target_branch}"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except Exception as exc:
+            return "", f"Git diff failed: {exc}"
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "git diff failed").strip()
+            return "", detail
+        return proc.stdout, ""
 
     def _parse_unified_diff(self, diff_text: str) -> dict[str, Any]:
         changed_files: list[str] = []
@@ -213,7 +264,12 @@ class CodeReviewer:
         current_file = "unknown"
 
         for line in diff_text.splitlines():
-            if line.startswith("+++ b/"):
+            if line.startswith("--- a/"):
+                current_file = line[6:].strip()
+            elif line.startswith("+++ /dev/null"):
+                if current_file != "unknown" and current_file not in changed_files:
+                    changed_files.append(current_file)
+            elif line.startswith("+++ b/"):
                 current_file = line[6:].strip()
                 if current_file not in changed_files:
                     changed_files.append(current_file)

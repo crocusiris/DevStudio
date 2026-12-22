@@ -33,8 +33,19 @@ class SkillSandboxRunner:
     def __init__(self, llm_provider: Any | None = None) -> None:
         self.llm_provider = llm_provider
         self.settings = get_settings()
+        self._status_cache: dict[str, Any] | None = None
+        self._status_cached_at = 0.0
 
     def get_sandbox_status(self) -> dict:
+        now = time.monotonic()
+        if self._status_cache is not None and now - self._status_cached_at < 20:
+            return dict(self._status_cache)
+        status = self._probe_sandbox_status()
+        self._status_cache = status
+        self._status_cached_at = now
+        return dict(status)
+
+    def _probe_sandbox_status(self) -> dict:
         settings = get_settings()
         docker_binary_available = shutil.which("docker") is not None
         docker_daemon_reachable = False

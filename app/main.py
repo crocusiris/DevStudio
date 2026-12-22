@@ -53,6 +53,13 @@ def create_app() -> FastAPI:
         def serve_index() -> FileResponse:
             return FileResponse(dist_dir / "index.html")
 
+        @app.get("/{asset_path:path}", include_in_schema=False)
+        def serve_frontend_asset(asset_path: str) -> FileResponse:
+            candidate = (dist_dir / asset_path).resolve()
+            if candidate.is_file() and dist_dir.resolve() in candidate.parents:
+                return FileResponse(candidate)
+            return FileResponse(dist_dir / "index.html")
+
     return app
 
 

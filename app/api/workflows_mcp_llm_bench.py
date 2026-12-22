@@ -71,8 +71,8 @@ def delete_workflow(workflow_id: str) -> dict[str, Any]:
 @router.post("/workflows/{workflow_id}/execute")
 def execute_workflow(workflow_id: str, req: WorkflowExecuteRequest) -> dict[str, Any]:
     c = get_container()
-    repo_path = c.resolve_repo_path(req.project_id, req.repo_path)
     try:
+        repo_path = c.resolve_repo_path(req.project_id, req.repo_path)
         return c.workflows.execute_workflow(
             workflow_id=workflow_id,
             inputs=req.inputs,

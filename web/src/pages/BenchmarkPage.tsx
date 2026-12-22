@@ -92,7 +92,7 @@ export const BenchmarkPage: React.FC = () => {
   return (
     <div className="space-y-5">
       {err && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{err}</div>}
-      {msg && <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-2.5 text-xs text-orange-800">{msg}</div>}
+      {msg && <div className="rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 text-xs text-brand-800">{msg}</div>}
 
       {/* Runner Bar */}
       <div className="surface-card p-5 flex flex-wrap items-end justify-between gap-4">
@@ -144,7 +144,7 @@ export const BenchmarkPage: React.FC = () => {
               </div>
               <div className="mt-2 h-1.5 w-full rounded-full bg-zinc-100 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-orange-500"
+                  className="h-full rounded-full bg-brand-500"
                   style={{ width: `${Math.min(100, Math.round((Number(m.val) || 0) * 100))}%` }}
                 />
               </div>
@@ -207,7 +207,7 @@ export const BenchmarkPage: React.FC = () => {
 
         <div className="surface-card p-5 xl:col-span-6 space-y-3">
           <div className="flex items-center gap-2">
-            <BarChart3 className="h-4 w-4 text-orange-500" />
+            <BarChart3 className="h-4 w-4 text-brand-500" />
             <h2 className="text-sm font-semibold text-zinc-900">最新评测明细 & 历史记录</h2>
           </div>
 
@@ -225,7 +225,7 @@ export const BenchmarkPage: React.FC = () => {
                 onClick={() => setLatestRun(r)}
                 className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs pressable ${
                   latestRun?.id === r.id
-                    ? "border-orange-300 bg-orange-50/50 text-zinc-900"
+                    ? "border-brand-300 bg-brand-50/50 text-zinc-900"
                     : "border-zinc-200/80 bg-white text-zinc-600 hover:bg-zinc-50"
                 }`}
               >
