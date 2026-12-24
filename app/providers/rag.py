@@ -46,7 +46,58 @@ _SUPPORTED_SUFFIXES = {
 _SUPPORTED_NAMES = {"dockerfile", "makefile", "readme", "license", "jenkinsfile"}
 
 
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+_CAMEL_PART_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z]|[0-9]|$)|[A-Z]?[a-z]+|[0-9]+")
+_CODE_INTENT_RE = re.compile(
+    r"实现|代码|源码|方法|函数|调用|定义|\b(?:implementation|code|method|function|source)\b",
+    re.IGNORECASE,
+)
+_DOC_INTENT_RE = re.compile(r"文档|说明|架构|设计|原理|\b(?:docs?|documentation|architecture|design)\b", re.IGNORECASE)
+_LEXICAL_STOP_TERMS = {
+    "a", "an", "and", "are", "does", "for", "how", "in", "is", "of", "or", "the", "to", "what",
+    "when", "where", "which", "why", "with", "的", "了", "吗", "呢", "在", "是", "和", "与", "或", "请",
+    "如何", "怎么", "什么", "哪里", "哪个", "哪些",
+}
+
+
 def _terms(text: str) -> list[str]:
+    normalized: list[str] = []
+    for token in re.findall(r"[A-Za-z_$][A-Za-z0-9_$]*|[0-9]+|[\u3400-\u9fff]", text):
+        if not _IDENTIFIER_RE.fullmatch(token):
+            normalized.append(token.casefold())
+            continue
+        parts = [part.casefold() for part in _CAMEL_PART_RE.findall(token.replace("_", " ").replace("$", " "))]
+        if len(parts) > 1:
+            normalized.append(token.casefold())
+        normalized.extend(parts)
+    features = list(normalized)
+    features.extend(f"{left}\u0001{right}" for left, right in zip(normalized, normalized[1:]))
+    return features
+
+
+def _searchable_text(
+    source_path: str,
+    content: str,
+    parent_context: str = "",
+    metadata: dict[str, Any] | None = None,
+) -> str:
+    metadata = metadata or {}
+    symbols = [str(metadata.get(key) or "") for key in ("class_name", "symbol_name")]
+    return "\n".join(part for part in (source_path, parent_context, *symbols, content) if part)
+
+
+def _explicit_code_terms(query: str) -> set[str]:
+    explicit = set()
+    for token in _IDENTIFIER_RE.findall(query):
+        has_camel_boundary = bool(re.search(r"[a-z0-9][A-Z]|[A-Z]{2,}(?=[A-Z][a-z]|[0-9]|$)", token))
+        is_abbreviation = token.upper() == token and sum(char.isalpha() for char in token) >= 2
+        if has_camel_boundary or is_abbreviation or "_" in token:
+            explicit.add(token.casefold())
+    return explicit
+
+
+# Existing local-hash embeddings must remain compatible with indexes created before code reranking.
+def _hash_terms(text: str) -> list[str]:
     terms = re.findall(
         r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+|[\u3400-\u9fff]",
         text,
@@ -61,7 +112,7 @@ def local_hash_embedding(text: str, dim: int = 128) -> list[float]:
     if dim <= 0:
         raise ValueError("dim must be positive")
     vector = [0.0] * dim
-    terms = _terms(text)
+    terms = _hash_terms(text)
     for index, feature in enumerate(terms):
         digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
         bucket = int.from_bytes(digest, "big") % dim
@@ -418,7 +469,7 @@ class RagService:
         rerank_requested = use_rerank is True or (
             use_rerank is None and self.settings.rag_reranker.lower() == "llm"
         )
-        candidate_count = max(top_k, min(100, top_k * 4)) if rerank_requested else top_k
+        candidate_count = max(top_k, min(100, top_k * 4))
         backend = "sqlite"
         if self.pgvector_store is not None:
             try:
@@ -453,6 +504,7 @@ class RagService:
                 include_expired_versions,
             )
 
+        results = self._lexical_rerank(query, results)
         reranker_used = "none"
         if rerank_requested:
             results, reranker_used = self._rerank(query, results)
@@ -465,11 +517,18 @@ class RagService:
         }
 
     def _cached_terms(self, row: dict[str, Any]) -> list[str]:
+        metadata = from_json(row.get("metadata_json"), {})
+        text = _searchable_text(
+            row["source_path"],
+            row["content"],
+            row.get("parent_context") or "",
+            metadata,
+        )
         cached = self._term_cache.get(row["id"])
-        if cached and cached[0] == row["content"]:
+        if cached and cached[0] == text:
             return cached[1]
-        terms = _terms(row["content"])
-        self._term_cache[row["id"]] = (row["content"], terms)
+        terms = _terms(text)
+        self._term_cache[row["id"]] = (text, terms)
         return terms
 
     def _cached_vector(self, row: dict[str, Any]) -> list[float]:
@@ -562,6 +621,86 @@ class RagService:
         if query_terms:
             results = [item for item in results if item["bm25_score"] > 0 or item["semantic_score"] > 0]
         return results[:top_k]
+
+    def _lexical_rerank(self, query: str, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        query_weights: dict[str, float] = {}
+        for term in set(_terms(query)):
+            parts = term.split("\u0001")
+            if term in _LEXICAL_STOP_TERMS or all(part in _LEXICAL_STOP_TERMS for part in parts):
+                continue
+            if term.isdigit():
+                weight = 0.25
+            elif "\u0001" in term:
+                weight = 1.5
+            elif re.fullmatch(r"[\u3400-\u9fff]", term):
+                weight = 0.35
+            else:
+                weight = 1.0
+            query_weights[term] = weight
+        total_weight = sum(query_weights.values()) or 1.0
+        explicit = _explicit_code_terms(query)
+        code_intent = bool(_CODE_INTENT_RE.search(query))
+        doc_intent = bool(_DOC_INTENT_RE.search(query))
+        paths = {
+            match.casefold().replace("\\", "/")
+            for match in re.findall(
+                r"(?<![\w])(?:[A-Za-z0-9_.$-]+/)+[A-Za-z0-9_.$-]+|[A-Za-z0-9_$-]+\.[A-Za-z0-9]+",
+                query,
+            )
+        }
+
+        ranked = []
+        for position, item in enumerate(candidates):
+            metadata = item.get("metadata") or {}
+            searchable = _searchable_text(
+                item["source_path"], item["content"], item.get("parent_context") or "", metadata
+            )
+            terms = set(_terms(searchable))
+            body_terms = set(_terms(item["content"]))
+            coverage = sum(weight for term, weight in query_weights.items() if term in terms) / total_weight
+            body_coverage = sum(weight for term, weight in query_weights.items() if term in body_terms) / total_weight
+            lexical_score = 0.45 * coverage + 0.20 * body_coverage
+
+            if explicit:
+                exact = {term for term in explicit if term in terms}
+                symbols = {
+                    str(metadata.get(key) or "").casefold()
+                    for key in ("symbol_name", "class_name")
+                    if metadata.get(key)
+                }
+                classes = {str(metadata.get("class_name") or "").casefold()} - {""}
+                source_stem = Path(item["source_path"]).stem.casefold()
+                lexical_score += 1.35 * len(exact) / len(explicit)
+                lexical_score += 0.65 * len(explicit & symbols) / len(explicit)
+                lexical_score += 0.25 * len(explicit & classes) / len(explicit)
+                lexical_score += 0.20 * (source_stem in explicit) / len(explicit)
+
+            if paths:
+                source_path = item["source_path"].casefold().replace("\\", "/")
+                source_name = source_path.rsplit("/", 1)[-1]
+                path_hits = sum(path in source_path or path == source_name for path in paths)
+                lexical_score += 0.9 * path_hits / len(paths)
+
+            if code_intent and not doc_intent and metadata.get("doc_type") in {"java", "python", "typescript"}:
+                declaration = str(metadata.get("declaration_type") or metadata.get("symbol_type") or "")
+                lexical_score += 0.16 if declaration not in {"class", "interface", "enum", "record", "module", "file"} else 0.08
+
+            combined_score = item["rrf_score"] + 0.02 * lexical_score
+            ranked.append((combined_score, item["rrf_score"], position, item))
+        ranked.sort(key=lambda entry: (-entry[0], -entry[1], entry[2], entry[3]["chunk_id"]))
+
+        unique = []
+        deferred = []
+        seen_sources = set()
+        for _, _, _, item in ranked:
+            source_version = (item["source_path"], item["version"])
+            if source_version in seen_sources:
+                deferred.append(item)
+                continue
+            seen_sources.add(source_version)
+            unique.append(item)
+        # Keep additional passages for a one-file corpus or large top_k.
+        return unique + deferred
 
     def _normalize_result(self, result: dict[str, Any]) -> dict[str, Any]:
         metadata = result.get("metadata")

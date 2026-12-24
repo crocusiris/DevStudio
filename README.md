@@ -72,8 +72,9 @@ RAG 不再只是“切片后能检索”，而是按项目知识库治理的方�
 | --- | --- |
 | 增量索引 | 基于文档内容 hash 判断变化，未变化文件跳过，变化文件生成新版本。 |
 | 文档版本化 | 默认只检索当前版本，旧版本保留 `valid_to`，便于追溯。 |
-| 混合检索 | SQLite 使用 BM25 + token 语义相似度；pgvector 使用向量候选 + BM25 + RRF 融合排序。 |
-| 可选 Rerank | 设置 `DEVSTUDIO_RAG_RERANKER=llm` 后启用 LLM Reranker，并在失败时回退到 RRF。 |
+| 混合检索 | SQLite 按访问权限与版本筛选，再用 RRF 融合 BM25 和向量检索结果。pgvector 也支持混合检索。 |
+| 代码检索 | 召回扩展候选后按路径、驼峰标识符、缩写和类方法匹配重排。优先展示不同文件的片段，同一文件的其余片段可补齐结果。该步骤无需模型调用或重建向量索引，原始 RRF 分数保留以便诊断。 |
+| 可选 Rerank | 设置 `DEVSTUDIO_RAG_RERANKER=llm` 后启用 LLM Reranker，失败时保留本地代码重排顺序。 |
 | 文档级 ACL | 支持按 principal 限制文档可见性，查询和文档列表都会按 actor 过滤。 |
 | Chunk Gold Set | Benchmark 可维护期望 chunk，计算 Chunk Hit、Recall@K、Precision@K 和 MRR。 |
 | Gold Set UI | Benchmark 页面支持新增、删除、加载 Gold Set，并直接用于 RAG Benchmark。 |

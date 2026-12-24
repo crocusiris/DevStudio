@@ -249,6 +249,84 @@ def test_sqlite_hybrid_retrieval_exposes_component_and_rrf_scores(db: Database) 
     assert result["metadata"]["source_path"] == "target.md"
 
 
+def test_code_symbol_path_reranking_and_source_diversity(db: Database) -> None:
+    service = RagService(db)
+    service.ingest_document(
+        "code",
+        "inventory/InventoryReservationService.java",
+        """package inventory;
+public class InventoryReservationService {
+    private StockGateway stockGateway;
+    public boolean reserveStock(String sku, int quantity) {
+        return stockGateway.reserve(sku, quantity);
+    }
+    public boolean checkACL(String principal) {
+        return stockGateway.isAllowed(principal);
+    }
+}
+""",
+    )
+    service.ingest_document(
+        "code",
+        "docs/reservation-notes.md",
+        "# Reservation notes\nInventoryReservationService 的代码实现说明与 ACL 鉴权背景。",
+    )
+    service.ingest_document(
+        "code",
+        "audit/StockAuditService.java",
+        """public class StockAuditService {
+    public boolean reserveStock(String sku) {
+        return auditLog.record(sku);
+    }
+}
+""",
+    )
+
+    implementation = service.search(
+        "code", "InventoryReservationService.reserveStock 的代码实现", top_k=3
+    )["results"]
+    assert implementation[0]["source_path"] == "inventory/InventoryReservationService.java"
+    assert implementation[0]["metadata"]["symbol_name"] == "reserveStock"
+    assert len({item["source_path"] for item in implementation}) == len(implementation)
+
+    by_path = service.search("code", "inventory/InventoryReservationService.java 在哪里", top_k=1)
+    assert by_path["results"][0]["source_path"] == "inventory/InventoryReservationService.java"
+    abbreviation = service.search("code", "ACL checkACL 代码实现", top_k=1)["results"]
+    assert abbreviation[0]["metadata"]["symbol_name"] == "checkACL"
+
+
+def test_code_ranking_backfills_passages_from_one_document(db: Database) -> None:
+    service = RagService(db)
+    service.ingest_document(
+        "guide", "guide.md",
+        "# Startup\nStartup order depends on config.\n\n# Shutdown\nShutdown order reverses startup.",
+    )
+    results = service.search("guide", "Startup order", top_k=2)["results"]
+    assert len({item["chunk_id"] for item in results}) == 2
+    assert {item["source_path"] for item in results} == {"guide.md"}
+
+
+def test_chinese_partial_terms_keep_markdown_document_recall(db: Database) -> None:
+    service = RagService(db)
+    service.ingest_document(
+        "docs",
+        "guides/retrieval-governance.md",
+        "# 检索治理\n部署开放流量前，需要检查访问控制与向量维度，并保留审计记录。",
+    )
+    service.ingest_document(
+        "docs",
+        "security/AccessControlService.java",
+        """public class AccessControlService {
+    public boolean permits(String principal) {
+        return principal != null;
+    }
+}
+""",
+    )
+    results = service.search("docs", "部署前如何检查访问控制和向量维度？", top_k=2)["results"]
+    assert results[0]["source_path"] == "guides/retrieval-governance.md"
+
+
 class SuccessfulReranker:
     def __init__(self) -> None:
         self.calls = 0
