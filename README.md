@@ -28,6 +28,14 @@ DevStudio 是一个面向**软件项目理解与研发治理**的开源多 Agent
 - **RAG 治理与可评测**：知识库支持增量索引、文档版本化、ACL 权限过滤、BM25/向量混合检索、可选 LLM Rerank 和 Chunk Gold Set。
 - **简洁灵动的响应式工作台**：浅色侧栏和白色工作区，主色为蓝色。首页先选项目和任务，再输入并运行；最近任务列在下方。任务页先给出结论和下一步操作，事件记录按需展开。提供 Ctrl / Command + K 快速导航和移动端菜单，并尊重系统的减少动态效果设置。
 
+## 接入 Moonshot
+
+在项目根目录的本机 `.env` 中设置 `DEVSTUDIO_LLM_BASE_URL=https://api.moonshot.cn/v1`、`DEVSTUDIO_LLM_DEFAULT_MODEL=kimi-k2.6` 和 `DEVSTUDIO_LLM_API_KEY`。长报告可设置 `DEVSTUDIO_LLM_TIMEOUT_SECONDS=120`。语义向量服务使用独立的 `DEVSTUDIO_EMBEDDING_*` 配置。请勿将密钥写入模板、前端或版本库。
+
+已有 SQLite 数据库会保留各 Agent 的模型选择。启用项目虚拟环境，在根目录运行 `python scripts/sync_default_model.py` 预览仍符合出厂设置的条目。备份数据库、确认清单后运行 `python scripts/sync_default_model.py --apply`，再重启服务。已改过模型、提示词标识、采样参数或回退配置的条目不会被覆盖。
+
+运行任务后，在调用记录中检查 `model` 和 `fallback_used`，确认线上模型是否实际完成请求。
+
 ## 业务工作流
 
 DevStudio 的目标不是只生成一次性的项目摘要，而是把项目理解转化为可以重复执行、审核和追踪的研发动作。
