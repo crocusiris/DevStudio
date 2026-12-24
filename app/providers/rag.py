@@ -134,7 +134,11 @@ class RagService:
             try:
                 from app.persistence.pgvector_store import PgVectorStore
 
-                store = PgVectorStore(self.settings.pgvector_dsn, self.settings.embedding_dim)
+                store = PgVectorStore(
+                    self.settings.pgvector_dsn,
+                    self.settings.embedding_dim,
+                    require_lexical_match=self.settings.embedding_model.lower() == "local-hash-128",
+                )
                 store.ensure_schema()
                 self.pgvector_store = store
             except Exception:

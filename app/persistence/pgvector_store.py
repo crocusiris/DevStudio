@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 try:
@@ -11,11 +12,12 @@ except ImportError:
 
 
 class PgVectorStore:
-    def __init__(self, dsn: str, embedding_dim: int = 128) -> None:
+    def __init__(self, dsn: str, embedding_dim: int = 128, require_lexical_match: bool = True) -> None:
         if embedding_dim <= 0:
             raise ValueError("embedding_dim must be positive")
         self.dsn = dsn
         self.embedding_dim = embedding_dim
+        self.require_lexical_match = require_lexical_match
 
     def _connect(self) -> Any:
         if psycopg is None:
@@ -154,6 +156,14 @@ class PgVectorStore:
             )
         vector = "[" + ",".join(format(float(value), ".12g") for value in query_embedding) + "]"
         current_clause = "" if include_expired_versions else "AND is_current = TRUE"
+        # Hash collisions are not semantic evidence. Match the query terms before ranking.
+        # English stemming handles singular/plural variants and common question words.
+        language = "english" if self.require_lexical_match else "simple"
+        chinese_patterns = (
+            [f"%{term}%" for term in re.findall(r"[\u3400-\u9fff]+", query)]
+            if self.require_lexical_match else []
+        )
+        lexical_filter = "WHERE lexical_score > 0" if self.require_lexical_match else ""
         sql = f"""
             WITH eligible AS MATERIALIZED (
                 SELECT *
@@ -169,10 +179,11 @@ class PgVectorStore:
                 SELECT e.*,
                        embedding <=> %s::vector AS vector_distance,
                        ts_rank_cd(
-                           to_tsvector('simple', content),
-                           websearch_to_tsquery('simple', %s)
+                           to_tsvector('{language}', content),
+                           websearch_to_tsquery('{language}', %s)
                        ) + CASE
-                           WHEN %s <> '' AND content ILIKE '%%' || %s || '%%' THEN 1.0
+                           WHEN %s <> '' AND strpos(lower(content), lower(%s)) > 0 THEN 1.0
+                           WHEN content ILIKE ANY(%s::text[]) THEN 1.0
                            ELSE 0.0
                        END AS lexical_score
                 FROM eligible e
@@ -182,6 +193,7 @@ class PgVectorStore:
                        ROW_NUMBER() OVER (ORDER BY vector_distance, id) AS vector_rank,
                        ROW_NUMBER() OVER (ORDER BY lexical_score DESC, id) AS text_rank
                 FROM scored s
+                {lexical_filter}
             )
             SELECT id AS chunk_id,
                    document_id,
@@ -209,6 +221,7 @@ class PgVectorStore:
                         query,
                         query,
                         query,
+                        chinese_patterns,
                         top_k,
                     ),
                 )
