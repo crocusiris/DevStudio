@@ -3,7 +3,7 @@
 This document specifies exact interfaces and module boundaries so multiple engineers/agents can build modules in parallel without conflicts.
 
 ## Shared Foundation (Already Implemented)
-- `app/config.py`: `get_settings() -> Settings`, `reset_settings_cache()`. Env prefix `DEV_AGENT_`.
+- `app/config.py`: `get_settings() -> Settings`, `reset_settings_cache()`. Env prefix `DEVSTUDIO_`; legacy `DEV_AGENT_` variables are supported when the new variable is unset.
 - `app/persistence/db.py`: `Database`, `get_db()`, `init_db(db_path)`, `reset_db_singleton()`, `utc_now_iso()`, `new_id(prefix)`, `to_json()`, `from_json()`.
 - `app/schemas/models.py`: All Pydantic request/response schemas.
 
@@ -26,7 +26,7 @@ Owner: Kimi Code (Task 1)
 
 ### `app/providers/rag.py`
 - `local_hash_embedding(text: str, dim: int = 128) -> list[float]` (deterministic L2-normalized dense vector via token n-gram hashing).
-- `embed_text(text: str, dim: int | None = None) -> list[float]` (uses configured OpenAI-compatible embedding API if `DEV_AGENT_EMBEDDING_API_KEY` set, else falls back cleanly to `local_hash_embedding`).
+- `embed_text(text: str, dim: int | None = None) -> list[float]` (uses configured OpenAI-compatible embedding API if `DEVSTUDIO_EMBEDDING_API_KEY` set, else falls back cleanly to `local_hash_embedding`).
 - `RagService(db: Database | None = None, llm_provider: Any | None = None)`:
   - `ingest_document(collection: str, source_path: str, content: str, doc_type: str | None = None, allowed_principals: list[str] | None = None, metadata: dict[str, Any] | None = None) -> dict[str, Any]`
     - Computes SHA-256 `content_hash`.
@@ -39,7 +39,7 @@ Owner: Kimi Code (Task 1)
   - `search(collection: str, query: str, top_k: int = 5, actor: str = "*", principals: list[str] | None = None, use_rerank: bool | None = None, include_expired_versions: bool = False) -> dict[str, Any]`
     - Returns `{"query": ..., "collection": ..., "backend": "sqlite"|"pgvector", "reranker_used": "none"|"llm"|"rrf_fallback", "results": [{"chunk_id", "document_id", "source_path", "content", "parent_context", "score", "bm25_score", "semantic_score", "rrf_score", "rerank_score", "metadata", "version"}]}`.
     - SQLite hybrid retrieval: BM25 + token semantic cosine similarity + RRF fusion.
-    - Respects `DEV_AGENT_RAG_RERANKER=llm` (or `use_rerank=True`) using `llm_provider` if provided, falling back to RRF cleanly on error.
+    - Respects `DEVSTUDIO_RAG_RERANKER=llm` (or `use_rerank=True`) using `llm_provider` if provided, falling back to RRF cleanly on error.
     - Enforces ACL: only returns docs/chunks where `"*"` in `allowed_principals` or intersection with `{actor} | set(principals or [])` is non-empty.
   - Gold Set CRUD & Evaluation helpers:
     - `create_gold_set(...)`, `list_gold_sets(collection: str | None = None)`, `delete_gold_set(gold_id: str)`, `load_default_gold_set(collection: str = "gold_chunking") -> dict[str, Any]` (loads `tests/data/rag_chunking_gold.json` and ingests its corpus into `collection`).

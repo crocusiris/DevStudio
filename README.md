@@ -65,7 +65,7 @@ RAG 不再只是“切片后能检索”，而是按项目知识库治理的方�
 | 增量索引 | 基于文档内容 hash 判断变化，未变化文件跳过，变化文件生成新版本。 |
 | 文档版本化 | 默认只检索当前版本，旧版本保留 `valid_to`，便于追溯。 |
 | 混合检索 | SQLite 使用 BM25 + token 语义相似度；pgvector 使用向量候选 + BM25 + RRF 融合排序。 |
-| 可选 Rerank | 设置 `DEV_AGENT_RAG_RERANKER=llm` 后启用 LLM Reranker，并在失败时回退到 RRF。 |
+| 可选 Rerank | 设置 `DEVSTUDIO_RAG_RERANKER=llm` 后启用 LLM Reranker，并在失败时回退到 RRF。 |
 | 文档级 ACL | 支持按 principal 限制文档可见性，查询和文档列表都会按 actor 过滤。 |
 | Chunk Gold Set | Benchmark 可维护期望 chunk，计算 Chunk Hit、Recall@K、Precision@K 和 MRR。 |
 | Gold Set UI | Benchmark 页面支持新增、删除、加载 Gold Set，并直接用于 RAG Benchmark。 |
@@ -74,7 +74,7 @@ RAG 不再只是“切片后能检索”，而是按项目知识库治理的方�
 
 RAG 入库采用按类型切分，并用 `tiktoken`（`cl100k_base`）统一限制 token 数和设置 overlap：Markdown 保留标题路径；Python 按 AST 类/方法边界切分；Java、TypeScript/TSX 按声明边界切分；其他文本递归兜底。child 块关联 parent 上下文；非代码文本以本地 token-hash 句间相似度启发式标记语义边界。切片元数据存于 `rag_chunk.metadata_json`，向量存于 PostgreSQL/pgvector 的 `rag_chunk.embedding vector(n)`。未配置可用 embedding API 时使用本地 hash fallback。
 
-切分 Gold Set 位于 `tests/data/rag_chunking_gold.json`，覆盖 Markdown、Java、Python 和部署文本，当前 Recall@3 为 1.00。真实 PostgreSQL 集成测试命令：`$env:DEV_AGENT_TEST_PGVECTOR='1'; .\.venv\Scripts\python.exe -m pytest tests\test_rag_postgres_integration.py -q`。测试使用随机 collection 并在结束时清理。最近验证：集成测试通过，全量测试 14 项通过。
+切分 Gold Set 位于 `tests/data/rag_chunking_gold.json`，覆盖 Markdown、Java、Python 和部署文本，当前 Recall@3 为 1.00。真实 PostgreSQL 集成测试命令：`$env:DEVSTUDIO_TEST_PGVECTOR='1'; .\.venv\Scripts\python.exe -m pytest tests\test_rag_postgres_integration.py -q`。测试使用随机 collection 并在结束时清理。最近验证：集成测试通过，全量测试 14 项通过。
 
 这让知识库从“能查”升级为“可版本化、可授权、可评测、可持续优化”。
 
@@ -101,7 +101,7 @@ Skill 是可复用能力，例如代码审查、RAG 加工、学习陪练、安�
 
 ### Docker 沙箱
 
-当 `.env` 中设置 `DEV_AGENT_SKILL_SANDBOX=docker` 后，代码型 Skill 会在临时 Docker 容器中执行，并使用以下限制：
+当 `.env` 中设置 `DEVSTUDIO_SKILL_SANDBOX=docker` 后，代码型 Skill 会在临时 Docker 容器中执行，并使用以下限制：
 
 - 禁止网络访问。
 - 容器根文件系统只读，Skill 包只读挂载。

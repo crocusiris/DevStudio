@@ -16,4 +16,4 @@ All chunk boundaries enforce `tiktoken` (`cl100k_base`) token limits and token o
 - Documents store `allowed_principals_json` (default `["*"]`). Both document listing and search strictly filter by caller principals.
 - Default SQLite backend fuses Okapi BM25 + token-hash semantic similarity via Reciprocal Rank Fusion (RRF).
 - Optional PostgreSQL + `pgvector` backend stores embeddings in `rag_chunk.embedding vector(n)` and fuses vector `<=>` candidates with BM25 via RRF.
-- Setting `DEV_AGENT_RAG_RERANKER=llm` enables LLM reranking with automatic fallback to RRF on error.
+- Setting `DEVSTUDIO_RAG_RERANKER=llm` enables LLM reranking with automatic fallback to RRF on error.

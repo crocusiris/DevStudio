@@ -24,12 +24,12 @@ from app.skills.sandbox import SkillSandboxRunner
 
 @pytest.fixture
 def services(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    monkeypatch.setenv("DEV_AGENT_SKILL_SANDBOX", "local")
-    monkeypatch.setenv("DEV_AGENT_SKILL_TIMEOUT_SECONDS", "5")
-    monkeypatch.setenv("DEV_AGENT_EMBEDDING_API_KEY", "")
-    monkeypatch.setenv("DEV_AGENT_LLM_API_KEY", "")
-    monkeypatch.setenv("DEV_AGENT_PGVECTOR_DSN", "")
-    monkeypatch.setenv("DEV_AGENT_RAG_RERANKER", "none")
+    monkeypatch.setenv("DEVSTUDIO_SKILL_SANDBOX", "local")
+    monkeypatch.setenv("DEVSTUDIO_SKILL_TIMEOUT_SECONDS", "5")
+    monkeypatch.setenv("DEVSTUDIO_EMBEDDING_API_KEY", "")
+    monkeypatch.setenv("DEVSTUDIO_LLM_API_KEY", "")
+    monkeypatch.setenv("DEVSTUDIO_PGVECTOR_DSN", "")
+    monkeypatch.setenv("DEVSTUDIO_RAG_RERANKER", "none")
     reset_settings_cache()
     db = Database(tmp_path / "skills.db")
     llm = LLMProvider(db)
@@ -251,9 +251,9 @@ def test_docker_command_has_all_hardening_flags_and_limits(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DEV_AGENT_SKILL_MEMORY_LIMIT", "128m")
-    monkeypatch.setenv("DEV_AGENT_SKILL_CPU_LIMIT", "0.25")
-    monkeypatch.setenv("DEV_AGENT_SKILL_PIDS_LIMIT", "32")
+    monkeypatch.setenv("DEVSTUDIO_SKILL_MEMORY_LIMIT", "128m")
+    monkeypatch.setenv("DEVSTUDIO_SKILL_CPU_LIMIT", "0.25")
+    monkeypatch.setenv("DEVSTUDIO_SKILL_PIDS_LIMIT", "32")
     reset_settings_cache()
     runner = SkillSandboxRunner()
     command = runner.build_docker_command(tmp_path, "run.py", '{"code":"pass"}')

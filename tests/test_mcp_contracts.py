@@ -107,10 +107,10 @@ def test_real_stdio_subprocess_preserves_json_rpc_contract(tmp_path: Path) -> No
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("DEV_AGENT_LLM_API_KEY", "")
-    monkeypatch.setenv("DEV_AGENT_EMBEDDING_API_KEY", "")
-    monkeypatch.setenv("DEV_AGENT_PGVECTOR_DSN", "")
-    monkeypatch.setenv("DEV_AGENT_RAG_RERANKER", "none")
+    monkeypatch.setenv("DEVSTUDIO_LLM_API_KEY", "")
+    monkeypatch.setenv("DEVSTUDIO_EMBEDDING_API_KEY", "")
+    monkeypatch.setenv("DEVSTUDIO_PGVECTOR_DSN", "")
+    monkeypatch.setenv("DEVSTUDIO_RAG_RERANKER", "none")
     reset_settings_cache()
     reset_container(db=Database(tmp_path / "mcp-contracts.db"))
     yield TestClient(create_app())

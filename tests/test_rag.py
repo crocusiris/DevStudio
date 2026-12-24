@@ -17,9 +17,9 @@ from app.providers.rag import RagService, local_hash_embedding
 
 @pytest.fixture
 def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Database:
-    monkeypatch.setenv("DEV_AGENT_EMBEDDING_API_KEY", "")
-    monkeypatch.setenv("DEV_AGENT_PGVECTOR_DSN", "")
-    monkeypatch.setenv("DEV_AGENT_RAG_RERANKER", "none")
+    monkeypatch.setenv("DEVSTUDIO_EMBEDDING_API_KEY", "")
+    monkeypatch.setenv("DEVSTUDIO_PGVECTOR_DSN", "")
+    monkeypatch.setenv("DEVSTUDIO_RAG_RERANKER", "none")
     reset_settings_cache()
     database = Database(tmp_path / "rag.db")
     yield database

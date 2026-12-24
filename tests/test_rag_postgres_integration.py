@@ -1,23 +1,24 @@
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from pathlib import Path
 
 import pytest
 
+from app.config import Settings
 from app.persistence.db import Database
 from app.persistence.pgvector_store import PgVectorStore
 from app.providers.rag import RagService, local_hash_embedding
 
 
 def test_pgvector_hybrid_search_versioning_and_acl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    if os.getenv("DEV_AGENT_TEST_PGVECTOR") != "1":
-        pytest.skip("Set DEV_AGENT_TEST_PGVECTOR=1 to run the pgvector integration test")
-    dsn = os.getenv("DEV_AGENT_PGVECTOR_DSN", "")
+    settings = Settings()
+    if not settings.test_pgvector:
+        pytest.skip("Set DEVSTUDIO_TEST_PGVECTOR=1 to run the pgvector integration test")
+    dsn = settings.pgvector_dsn
     if not dsn:
-        pytest.skip("DEV_AGENT_PGVECTOR_DSN is not configured")
+        pytest.skip("DEVSTUDIO_PGVECTOR_DSN is not configured")
 
     store = PgVectorStore(dsn, embedding_dim=128)
     try:
@@ -25,9 +26,9 @@ def test_pgvector_hybrid_search_versioning_and_acl(tmp_path: Path, monkeypatch: 
     except Exception as exc:
         pytest.skip(f"PostgreSQL/pgvector is not reachable: {exc}")
 
-    monkeypatch.setenv("DEV_AGENT_PGVECTOR_DSN", dsn)
-    monkeypatch.setenv("DEV_AGENT_EMBEDDING_API_KEY", "")
-    monkeypatch.setenv("DEV_AGENT_EMBEDDING_DIM", "128")
+    monkeypatch.setenv("DEVSTUDIO_PGVECTOR_DSN", dsn)
+    monkeypatch.setenv("DEVSTUDIO_EMBEDDING_API_KEY", "")
+    monkeypatch.setenv("DEVSTUDIO_EMBEDDING_DIM", "128")
     collection = f"rag_it_{uuid.uuid4().hex}"
     service = RagService(Database(tmp_path / "postgres-integration.db"))
     service.pgvector_store = store

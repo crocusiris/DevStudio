@@ -16,7 +16,7 @@ Approving a skill for `skill_console` NEVER grants permission to `workflow_runne
 - **Prompt Skill**: Installed from `SKILL.md` or `execution_type: "prompt"`. Only passes instructions and structured inputs to the LLM provider; no external code is ever executed.
 - **Code Skill**: Carries an executable Python entrypoint. Subject to contract validation, permission risk grading (`safe`, `project-read`, `llm`, `workflow-write`, `network`, `filesystem`), dependency checks, and sandbox execution.
 
-## Docker Sandbox Hardening (`DEV_AGENT_SKILL_SANDBOX=docker`)
+## Docker Sandbox Hardening (`DEVSTUDIO_SKILL_SANDBOX=docker`)
 When Docker mode is enabled, code skills execute in disposable containers with:
 - `--rm` (auto-remove after run)
 - `--network none` (zero network egress)

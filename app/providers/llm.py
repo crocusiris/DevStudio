@@ -520,7 +520,7 @@ class LLMProvider:
         api_key = self.settings.llm_api_key
         if not api_key:
             raise RuntimeError(
-                f"Model '{model}' requires DEV_AGENT_LLM_API_KEY (falling back to next model)"
+                f"Model '{model}' requires DEVSTUDIO_LLM_API_KEY (falling back to next model)"
             )
 
         url = self.settings.llm_base_url.rstrip("/") + "/chat/completions"

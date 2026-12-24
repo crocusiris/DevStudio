@@ -2,12 +2,12 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DATA="$(mktemp -d /tmp/devstudio-e2e-XXXXXX)"
-export DEV_AGENT_DB_PATH="$DATA/e2e.db"
-export DEV_AGENT_LLM_API_KEY=""
-export DEV_AGENT_EMBEDDING_API_KEY=""
-export DEV_AGENT_PGVECTOR_DSN=""
-export DEV_AGENT_SKILL_SANDBOX=local
-export DEV_AGENT_RAG_RERANKER=none
+export DEVSTUDIO_DB_PATH="$DATA/e2e.db"
+export DEVSTUDIO_LLM_API_KEY=""
+export DEVSTUDIO_EMBEDDING_API_KEY=""
+export DEVSTUDIO_PGVECTOR_DSN=""
+export DEVSTUDIO_SKILL_SANDBOX=local
+export DEVSTUDIO_RAG_RERANKER=none
 export PYTHONPATH="$ROOT"
 cd "$ROOT"
 PYTHON_BIN="${DEVSTUDIO_PYTHON:-python}"
