@@ -530,13 +530,15 @@ class LLMProvider:
         }
         payload = {
             "model": model,
-            "temperature": temperature,
+            "temperature": 0.6 if model == "kimi-k2.6" else temperature,
             "max_tokens": max_tokens,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if model == "kimi-k2.6":
+            payload["thinking"] = {"type": "disabled"}
         with httpx.Client(timeout=self.settings.llm_timeout_seconds) as client:
             resp = client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
