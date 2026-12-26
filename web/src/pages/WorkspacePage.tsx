@@ -118,7 +118,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   useEffect(() => {
     setTask(null);
     setCoachTurns([]);
-    setNotice(null);
     setError(null);
     setEventsOpen(false);
   }, [projectId, activeWorkflow]);
@@ -289,7 +288,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         <div className="flex flex-wrap items-end gap-3">
           <label className="min-w-[240px] flex-1 text-sm font-medium text-zinc-700">
             目标项目
-            <select className="input-field mt-1.5" value={projectId} onChange={(event) => onProjectChange(event.target.value)}>
+            <select className="input-field mt-1.5" value={projectId} onChange={(event) => { setNotice(null); onProjectChange(event.target.value); }}>
               <option value="">当前工作目录</option>
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>{project.name}</option>
@@ -324,7 +323,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 role="radio"
                 aria-checked={active}
                 className={`rounded-2xl border px-4 py-3 text-left pressable ${active ? "border-brand-300 bg-brand-50" : "border-zinc-200 bg-white hover:bg-zinc-50"}`}
-                onClick={() => onWorkflowChange(item.id)}
+                onClick={() => { setNotice(null); onWorkflowChange(item.id); }}
               >
                 <span className="flex items-center gap-2 text-sm font-medium text-zinc-900"><Icon className="h-4 w-4 text-brand-600" />{item.label}</span>
                 <span className="mt-1 block text-xs leading-5 text-zinc-500">{item.hint}</span>

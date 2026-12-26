@@ -16,9 +16,19 @@ const pages = [
 test("ten pages open from the sidebar", async ({ page }) => {
   await page.goto("/");
   for (const [label, heading] of pages) {
-    await page.getByRole("button", { name: label, exact: true }).click();
-    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    await page.getByRole("button", { name: label }).click();
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
   }
+});
+
+test("local project registration keeps its confirmation visible", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "注册本地项目" }).click();
+  await page.getByPlaceholder("项目名称").fill("Registration Fixture");
+  await page.getByPlaceholder("/absolute/path/to/project").fill("/tmp/devstudio-registration-fixture");
+  await page.getByRole("button", { name: "保存项目" }).click();
+  await expect(page.getByText("已注册项目 Registration Fixture")).toBeVisible();
+  await expect(page.getByLabel("目标项目").locator("option:checked")).toHaveText("Registration Fixture");
 });
 
 test("pr review, approval, rejection, and retry stay consistent", async ({ page }) => {
