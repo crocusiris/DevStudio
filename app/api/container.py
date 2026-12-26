@@ -180,8 +180,7 @@ class ServiceContainer:
         return {
             "status": "ok",
             "version": "0.1.0",
-            "db_backend": "pgvector+sqlite" if bool(self.settings.pgvector_dsn) else "sqlite",
-            "pgvector_enabled": bool(self.settings.pgvector_dsn),
+            **self.rag.mirror_status(),
             "rag_reranker": self.settings.rag_reranker,
             "sandbox": self.skills.sandbox.get_sandbox_status(),
             "counts": counts,

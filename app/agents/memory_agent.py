@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -53,6 +55,10 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / max(1, len(a | b))
 
 
+class CandidateAlreadyReviewed(ValueError):
+    """A competing reviewer has already committed a decision."""
+
+
 class MemoryService:
     """
     Controlled Long-Term Memory lifecycle manager:
@@ -85,8 +91,11 @@ class MemoryService:
     def _scope_principals(self, scope_type: str, scope_id: str) -> list[str]:
         return [f"{scope_type}:{scope_id}", "admin"]
 
-    def _audit(self, memory_id: str, action: str, actor: str = "system", details: dict[str, Any] | None = None) -> None:
-        self.db.execute(
+    def _audit(
+        self, memory_id: str, action: str, actor: str = "system", details: dict[str, Any] | None = None,
+        *, conn: sqlite3.Connection | None = None,
+    ) -> None:
+        (conn or self.db).execute(
             """
             INSERT INTO memory_audit_logs (id, memory_id, action, actor, details_json, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -281,11 +290,23 @@ class MemoryService:
             raise ValueError(f"Memory candidate '{candidate_id}' not found")
         now = utc_now_iso()
 
-        if action == "reject":
-            self.db.execute(
-                "UPDATE memory_candidates SET status = 'rejected', reviewed_at = ?, reviewed_by = ? WHERE id = ?",
-                (now, reviewer, candidate_id),
+        if action not in {"reject", "confirm"}:
+            raise ValueError("Unsupported review action")
+        if cand["status"] != "pending":
+            raise CandidateAlreadyReviewed("Memory candidate already reviewed")
+
+        def decide(conn: sqlite3.Connection, status: str) -> None:
+            updated = conn.execute(
+                """UPDATE memory_candidates SET status = ?, reviewed_at = ?, reviewed_by = ?
+                   WHERE id = ? AND status = 'pending'""",
+                (status, now, reviewer, candidate_id),
             )
+            if not updated.rowcount:
+                raise CandidateAlreadyReviewed("Memory candidate already reviewed")
+
+        if action == "reject":
+            with self.db.transaction(immediate=True) as conn:
+                decide(conn, "rejected")
             return {"candidate": self.get_candidate(candidate_id), "memory": None}
 
         final_content = (override_content or cand["content"]).strip()
@@ -298,44 +319,50 @@ class MemoryService:
         )
 
         mem_id = new_id("mem")
-        rag_doc_id = self._sync_memory_to_rag(
+
+        # The candidate, memory, index and audit are one SQLite commit. If two
+        # reviewers race, the losing transaction also rolls back its RAG rows.
+        def promote(conn: sqlite3.Connection, rag_doc_id: str | None) -> None:
+            decide(conn, "confirmed")
+            conn.execute(
+                """
+                INSERT INTO memories
+                    (id, scope_type, scope_id, category, content, lifecycle_policy, status,
+                     quality_score, review_due_at, expired_at, superseded_by, rag_document_id,
+                     metadata_json, created_at, updated_at, last_refreshed_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
+                """,
+                (
+                    mem_id,
+                    cand["scope_type"],
+                    cand["scope_id"],
+                    final_category,
+                    final_content,
+                    lifecycle,
+                    cand["quality_score"],
+                    review_due_at,
+                    rag_doc_id,
+                    to_json({"source_candidate_id": candidate_id, "confirmed_by": reviewer}),
+                    now,
+                    now,
+                    now,
+                ),
+            )
+            self._audit(
+                mem_id,
+                "confirmed",
+                actor=reviewer, conn=conn,
+                details={"candidate_id": candidate_id, "lifecycle_policy": lifecycle, "review_due_at": review_due_at},
+            )
+
+        self._sync_memory_to_rag(
             mem_id=mem_id,
             scope_type=cand["scope_type"],
             scope_id=cand["scope_id"],
             category=final_category,
             content=final_content,
             lifecycle_policy=lifecycle,
-        )
-
-        self.db.execute(
-            """
-            INSERT INTO memories
-                (id, scope_type, scope_id, category, content, lifecycle_policy, status,
-                 quality_score, review_due_at, expired_at, superseded_by, rag_document_id,
-                 metadata_json, created_at, updated_at, last_refreshed_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
-            """,
-            (
-                mem_id,
-                cand["scope_type"],
-                cand["scope_id"],
-                final_category,
-                final_content,
-                lifecycle,
-                cand["quality_score"],
-                review_due_at,
-                rag_doc_id,
-                to_json({"source_candidate_id": candidate_id, "confirmed_by": reviewer}),
-                now,
-                now,
-                now,
-            ),
-        )
-        self._audit(
-            mem_id,
-            "confirmed",
-            actor=reviewer,
-            details={"candidate_id": candidate_id, "lifecycle_policy": lifecycle, "review_due_at": review_due_at},
+            on_indexed=promote,
         )
 
         # Supersede conflicting memory if configured
@@ -344,10 +371,6 @@ class MemoryService:
             if self._deactivate_memory(old_id, "superseded", now, superseded_by=mem_id):
                 self._audit(old_id, "superseded", actor=reviewer, details={"superseded_by": mem_id})
 
-        self.db.execute(
-            "UPDATE memory_candidates SET status = 'confirmed', reviewed_at = ?, reviewed_by = ? WHERE id = ?",
-            (now, reviewer, candidate_id),
-        )
         return {"candidate": self.get_candidate(candidate_id), "memory": self.get_memory(mem_id)}
 
     def _sync_memory_to_rag(
@@ -358,10 +381,15 @@ class MemoryService:
         category: str,
         content: str,
         lifecycle_policy: str,
+        on_indexed: Callable[[sqlite3.Connection, str | None], None] | None = None,
     ) -> str | None:
         if self.rag is None:
+            if on_indexed is not None:
+                with self.db.transaction(immediate=True) as conn:
+                    on_indexed(conn, None)
             return None
         res = self.rag.ingest_document(
+            on_indexed=on_indexed,
             collection=self._scope_collection(scope_type, scope_id),
             source_path=f"memory://{scope_type}/{scope_id}/{mem_id}.md",
             content=f"# Memory ({category} | {lifecycle_policy})\n\n{content}\n",
@@ -405,7 +433,16 @@ class MemoryService:
     # ---------- 90-Day Decay / Expiry, Refresh, Update, Delete ----------
     def run_expiry_sweep(self, as_of: str | None = None, actor: str = "lifecycle_scheduler") -> dict[str, Any]:
         """Expire review_90d preferences past review_due_at; remove from retrieval while keeping audit trail."""
-        cutoff = as_of or utc_now_iso()
+        if as_of is None:
+            cutoff = utc_now_iso()
+        else:
+            try:
+                instant = datetime.fromisoformat(as_of)
+                if instant.tzinfo is None:
+                    raise ValueError("Missing timezone")
+                cutoff = instant.astimezone(timezone.utc).isoformat()
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("as_of must be an ISO 8601 timestamp with a timezone") from exc
         rows = self.db.fetchall(
             """
             SELECT id, scope_type, scope_id, review_due_at

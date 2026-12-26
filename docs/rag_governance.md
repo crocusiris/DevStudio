@@ -23,3 +23,11 @@ All chunk boundaries enforce `tiktoken` (`cl100k_base`) token limits and token o
 ## Memory lifecycle and the vector mirror
 
 Expiry, replacement and deletion retire the current SQLite document and chunks in the same transaction as the memory state change. The service then retires that document ID in PostgreSQL. Default search checks the local version and ACL before reranking. If the mirror returns a retired document, the service retries deactivation and uses SQLite for that query. Historical versions remain available for explicit, ACL-filtered history queries.
+
+## Concurrent imports and mirror recovery
+
+Imports recheck the content and ACL after embedding while holding the SQLite write lock. Upgrades retain all rows and renumber versions on sources with duplicate version numbers. Back up the database before opening it with a new version.
+
+With PostgreSQL configured, each new document and a pending mirror record commit together. A pending result means the document is durable in SQLite. Startup, search and repeated ingestion retry pending writes using the stored chunks. Search uses SQLite while the mirror is behind. The status API reports configuration, readiness, degradation and pending count separately. Previously missing mirror rows from versions without this queue require a separate audit.
+
+A memory candidate can be decided once. Repeated decisions return HTTP 409. An explicit expiry cutoff must include a time and UTC offset. Invalid timestamps return HTTP 422 before the sweep starts.

@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
+from app.agents.memory_agent import CandidateAlreadyReviewed
 from app.api.container import get_container
 from app.schemas.models import (
     MemoryConfirmRequest,
@@ -156,6 +157,8 @@ def review_memory_candidate(candidate_id: str, req: MemoryConfirmRequest) -> dic
             override_category=req.override_category,
             replace_conflict=req.replace_conflict,
         )
+    except CandidateAlreadyReviewed as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -202,7 +205,10 @@ def delete_memory(memory_id: str, actor: str = Query(default="developer")) -> di
 @router.post("/memory/expire-sweep")
 def expire_sweep(body: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
     as_of = (body or {}).get("as_of")
-    return get_container().memory.run_expiry_sweep(as_of=as_of)
+    try:
+        return get_container().memory.run_expiry_sweep(as_of=as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/memory/audit")

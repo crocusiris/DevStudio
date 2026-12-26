@@ -6,6 +6,7 @@ venv/
 /data/
 *.db
 *.db-shm
+*.db.*lock
 *.db-wal
 .env
 *.egg-info/

@@ -5,11 +5,15 @@ import json
 import logging
 import math
 import re
+import sqlite3
+import time
+from collections.abc import Callable
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import httpx
+from filelock import FileLock, Timeout
 
 from app.config import get_settings
 from app.persistence.db import Database, from_json, get_db, new_id, to_json, utc_now_iso
@@ -182,19 +186,84 @@ class RagService:
         self.pgvector_store: Any | None = None
         self._term_cache: dict[str, tuple[str, list[str]]] = {}
         self._vector_cache: dict[str, tuple[str, list[float]]] = {}
+        self._mirror_failed = False
+        self._reconnect_at = 0.0
         if self.settings.pgvector_dsn:
-            try:
-                from app.persistence.pgvector_store import PgVectorStore
+            self._sync_pending()
 
-                store = PgVectorStore(
-                    self.settings.pgvector_dsn,
-                    self.settings.embedding_dim,
-                    require_lexical_match=self.settings.embedding_model.lower() == "local-hash-128",
-                )
-                store.ensure_schema()
-                self.pgvector_store = store
-            except Exception:
-                self.pgvector_store = None
+    def mirror_status(self) -> dict[str, Any]:
+        configured = bool(self.settings.pgvector_dsn)
+        pending = self.db.fetchone("SELECT COUNT(*) AS n FROM rag_mirror_pending")["n"]
+        ready = self.pgvector_store is not None and not self._mirror_failed and not pending
+        return {
+            "db_backend": "pgvector+sqlite" if ready else "sqlite",
+            "pgvector_configured": configured,
+            "pgvector_enabled": ready,
+            "pgvector_degraded": configured and not ready,
+            "pgvector_pending": pending,
+        }
+
+    def _connect_mirror(self) -> bool:
+        if self.pgvector_store is not None:
+            return True
+        if not self.settings.pgvector_dsn or time.monotonic() < self._reconnect_at:
+            return False
+        from app.persistence.pgvector_store import PgVectorStore
+
+        store = PgVectorStore(
+            self.settings.pgvector_dsn, self.settings.embedding_dim,
+            require_lexical_match=self.settings.embedding_model.lower() == "local-hash-128",
+        )
+        try:
+            store.ensure_schema()
+        except Exception:
+            self._reconnect_at = time.monotonic() + 5
+            logging.getLogger(__name__).warning("Vector mirror unavailable, using SQLite")
+            return False
+        self.pgvector_store = store
+        return True
+
+    def _sync_pending(self) -> bool:
+        """Replay committed SQLite chunks without holding a database lock over the network."""
+        if not self._connect_mirror():
+            return False
+        if not self.db.fetchone("SELECT 1 FROM rag_mirror_pending LIMIT 1"):
+            return True
+        try:
+            # Only one worker may publish versions at a time. Readers can use
+            # SQLite immediately while another worker drains the queue.
+            with FileLock(f"{self.db.db_path}.mirror.lock", timeout=0):
+                docs = self.db.fetchall("""
+                    SELECT d.* FROM rag_mirror_pending p JOIN rag_documents d ON d.id = p.document_id
+                    ORDER BY p.rowid
+                """)
+                for doc in docs:
+                    self._publish_document(doc)
+                    self.db.execute("DELETE FROM rag_mirror_pending WHERE document_id = ?", (doc["id"],))
+            self._mirror_failed = False
+            return not self.db.fetchone("SELECT 1 FROM rag_mirror_pending LIMIT 1")
+        except Timeout:
+            return False
+        except Exception:
+            self._mirror_failed = True
+            logging.getLogger(__name__).warning("Vector mirror write pending, using SQLite")
+            return False
+
+    def _publish_document(self, doc: dict[str, Any]) -> None:
+        chunks = self.db.fetchall(
+            "SELECT * FROM rag_chunks WHERE document_id = ? ORDER BY chunk_index", (doc["id"],)
+        )
+        for chunk in chunks:
+            chunk.update(
+                embedding=from_json(chunk["embedding_json"], []),
+                metadata=from_json(chunk["metadata_json"], {}),
+                allowed_principals=from_json(chunk["allowed_principals_json"], []),
+                version=doc["version"],
+            )
+        self.pgvector_store.upsert_chunks(doc["collection"], doc["id"], doc["source_path"], chunks)
+        # Expiry or a newer version may have committed during the network call.
+        if not self.db.fetchone("SELECT 1 FROM rag_documents WHERE id = ? AND is_current = 1", (doc["id"],)):
+            self.pgvector_store.deactivate_documents([doc["id"]])
 
     def ingest_document(
         self,
@@ -204,32 +273,38 @@ class RagService:
         doc_type: str | None = None,
         allowed_principals: list[str] | None = None,
         metadata: dict[str, Any] | None = None,
+        *,
+        on_indexed: Callable[[sqlite3.Connection, str], None] | None = None,
+    ) -> dict[str, Any]:
+        result = self._store_document(collection, source_path, content, doc_type, allowed_principals, metadata, on_indexed)
+        if self.settings.pgvector_dsn or self.pgvector_store is not None:
+            result["mirror_pending"] = not self._sync_pending()
+        return result
+
+    def _store_document(
+        self, collection: str, source_path: str, content: str, doc_type: str | None,
+        allowed_principals: list[str] | None, metadata: dict[str, Any] | None,
+        on_indexed: Callable[[sqlite3.Connection, str], None] | None,
     ) -> dict[str, Any]:
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
         principals = _normalized_principals(allowed_principals)
-        current = self.db.fetchone(
-            "SELECT * FROM rag_documents WHERE collection = ? AND source_path = ? AND is_current = 1",
-            (collection, source_path),
-        )
-        if (
-            current
-            and current["content_hash"] == content_hash
-            and _normalized_principals(from_json(current["allowed_principals_json"], ["*"])) == principals
-        ):
-            return {
-                "status": "skipped",
-                "document_id": current["id"],
-                "version": int(current["version"]),
-                "chunks_created": 0,
-            }
+        def unchanged(current: Any) -> bool:
+            return (
+                current is not None and current["content_hash"] == content_hash
+                and _normalized_principals(from_json(current["allowed_principals_json"], ["*"])) == principals
+            )
 
-        version_row = self.db.fetchone(
-            "SELECT MAX(version) AS max_version FROM rag_documents WHERE collection = ? AND source_path = ?",
-            (collection, source_path),
-        )
-        version = int((version_row or {}).get("max_version") or 0) + 1
+        def skipped(current: Any) -> dict[str, Any]:
+            return {"status": "skipped", "document_id": current["id"],
+                    "version": int(current["version"]), "chunks_created": 0}
+
+        key = (collection, source_path)
+        find = "SELECT * FROM rag_documents WHERE collection = ? AND source_path = ? AND is_current = 1"
+        current = self.db.fetchone(find, key)
+        if unchanged(current):
+            return skipped(current)
+
         document_id = new_id("doc")
-        now = utc_now_iso()
         resolved_type = detect_doc_type(source_path, doc_type)
         specs = chunk_document(
             content,
@@ -244,7 +319,16 @@ class RagService:
         for spec, chunk_id in zip(specs, chunk_ids):
             parent_ids.setdefault(int(spec.metadata["parent_index"]), chunk_id)
 
-        with self.db.transaction() as conn:
+        with self.db.transaction(immediate=True) as conn:
+            # Embedding may be slow. Recheck under the write lock after it finishes.
+            current = conn.execute(find, key).fetchone()
+            if unchanged(current):
+                return skipped(current)
+            version = conn.execute(
+                "SELECT COALESCE(MAX(version), 0) + 1 FROM rag_documents WHERE collection = ? AND source_path = ?",
+                key,
+            ).fetchone()[0]
+            now = utc_now_iso()
             conn.execute(
                 """
                 UPDATE rag_documents
@@ -309,26 +393,10 @@ class RagService:
                     ),
                 )
 
-        if self.pgvector_store is not None:
-            mirror_chunks = [
-                {
-                    "id": chunk_id,
-                    "chunk_index": spec.chunk_index,
-                    "parent_chunk_id": parent_ids[int(spec.metadata["parent_index"])],
-                    "content": spec.content,
-                    "parent_context": spec.parent_context,
-                    "token_count": spec.token_count,
-                    "embedding": embedding,
-                    "metadata": {**(metadata or {}), **spec.metadata},
-                    "allowed_principals": principals,
-                    "version": version,
-                }
-                for spec, chunk_id, embedding in zip(specs, chunk_ids, embeddings)
-            ]
-            try:
-                self.pgvector_store.upsert_chunks(collection, document_id, source_path, mirror_chunks)
-            except Exception:
-                pass
+            if on_indexed is not None:
+                on_indexed(conn, document_id)
+            if self.settings.pgvector_dsn or self.pgvector_store is not None:
+                conn.execute("INSERT INTO rag_mirror_pending(document_id) VALUES (?)", (document_id,))
 
         return {
             "status": "ingested",
@@ -508,7 +576,7 @@ class RagService:
         )
         candidate_count = max(top_k, min(100, top_k * 4))
         backend = "sqlite"
-        if self.pgvector_store is not None:
+        if self._sync_pending():
             try:
                 dimension = int(getattr(self.pgvector_store, "embedding_dim", self.settings.embedding_dim))
                 results = self.pgvector_store.hybrid_search(
@@ -522,7 +590,9 @@ class RagService:
                 if self._mirror_results_visible(results, collection, actor, principals, include_expired_versions):
                     results = [self._normalize_result(result) for result in results]
                     backend = "pgvector"
+                    self._mirror_failed = False
             except Exception:
+                self._mirror_failed = True
                 logging.getLogger(__name__).warning("Vector search unavailable, using SQLite")
         if backend == "sqlite":
             results = self._sqlite_search(

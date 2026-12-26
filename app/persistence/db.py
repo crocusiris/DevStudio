@@ -127,6 +127,10 @@ CREATE TABLE IF NOT EXISTS rag_documents (
 );
 CREATE INDEX IF NOT EXISTS idx_rag_docs_col_src ON rag_documents(collection, source_path, is_current);
 
+CREATE TABLE IF NOT EXISTS rag_mirror_pending (
+    document_id TEXT PRIMARY KEY REFERENCES rag_documents(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS rag_chunks (
     id TEXT PRIMARY KEY,
     document_id TEXT NOT NULL,
@@ -445,9 +449,32 @@ class Database:
                 conn.executescript(SCHEMA_SQL)
                 conn.execute("BEGIN IMMEDIATE")
                 self._ensure_event_sequences(conn)
+                self._ensure_document_versions(conn)
                 conn.commit()
             finally:
                 conn.close()
+
+    @staticmethod
+    def _ensure_document_versions(conn: sqlite3.Connection) -> None:
+        index = ("CREATE UNIQUE INDEX IF NOT EXISTS uq_rag_document_version "
+                 "ON rag_documents(collection, source_path, version)")
+        try:
+            conn.execute(index)
+        except sqlite3.IntegrityError:
+            # Retain every historical document, giving concurrent ties a stable order.
+            conn.execute("""
+                WITH duplicates AS (
+                    SELECT collection, source_path FROM rag_documents
+                    GROUP BY collection, source_path, version HAVING COUNT(*) > 1
+                ), numbered AS (
+                    SELECT id, ROW_NUMBER() OVER (
+                        PARTITION BY collection, source_path ORDER BY is_current, version, rowid
+                    ) AS sequence FROM rag_documents WHERE (collection, source_path) IN (SELECT * FROM duplicates)
+                )
+                UPDATE rag_documents SET version = (SELECT sequence FROM numbered WHERE id = rag_documents.id)
+                WHERE id IN (SELECT id FROM numbered)
+            """)
+            conn.execute(index)
 
     @staticmethod
     def _ensure_event_sequences(conn: sqlite3.Connection) -> None:

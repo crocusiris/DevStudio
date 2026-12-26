@@ -154,3 +154,28 @@ def test_memory_expiry_refresh_and_delete_with_mirror_outage(
         assert pg_service.search(collection, "indigoberyl", actor=actor)["backend"] == "pgvector"
     finally:
         pg_service.delete_collection(collection)
+
+
+def test_pending_mirror_survives_restart_and_replay(pg_service: RagService, monkeypatch: pytest.MonkeyPatch) -> None:
+    collection = f"recover_{uuid.uuid4().hex}"
+    args = (collection, "item.txt", "indigoberyl")
+    try:
+        def offline(*_args):
+            raise OSError("temporary outage")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(pg_service.pgvector_store, "upsert_chunks", offline)
+            assert pg_service.ingest_document(*args)["mirror_pending"]
+            assert pg_service.ingest_document(*args)["status"] == "skipped"
+            assert pg_service.mirror_status()["pgvector_degraded"]
+            assert pg_service.mirror_status()["pgvector_pending"] == 1
+            result = pg_service.search(collection, "indigoberyl")
+            assert result["backend"] == "sqlite" and len(result["results"]) == 1
+        restored = RagService(Database(pg_service.db.db_path))
+        assert restored.mirror_status()["pgvector_enabled"]
+        assert restored.mirror_status()["pgvector_pending"] == 0
+        assert restored.ingest_document(*args)["status"] == "skipped"
+        result = restored.search(collection, "indigoberyl")
+        assert result["backend"] == "pgvector" and len(result["results"]) == 1
+    finally:
+        pg_service.delete_collection(collection)
