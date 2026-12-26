@@ -52,7 +52,9 @@ def ingest_rag(req: RagIngestRequest) -> dict[str, Any]:
             source_path=doc.source_path,
             content=doc.content,
             doc_type=doc.doc_type,
-            allowed_principals=doc.allowed_principals or req.allowed_principals,
+            allowed_principals=(
+                req.allowed_principals if doc.allowed_principals is None else doc.allowed_principals
+            ),
             metadata=doc.metadata,
         )
         results.append(res)

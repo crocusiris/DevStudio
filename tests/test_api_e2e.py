@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api.container import reset_container
+from app.config import reset_settings_cache
 from app.main import create_app
 from app.persistence.db import init_db
 
@@ -198,3 +200,42 @@ def test_full_api_e2e_workflows_rag_memory_skills_marketplace_mcp_llm_bench(tmp_
     )
     assert denied_call.status_code == 403
 
+
+
+def test_batch_acl_inheritance_explicit_overrides_and_empty_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEVSTUDIO_PGVECTOR_DSN", "")
+    monkeypatch.setenv("DEVSTUDIO_EMBEDDING_API_KEY", "")
+    reset_settings_cache()
+    client = _make_client(tmp_path)
+    collection = "batch_acl"
+    documents = [
+        {"source_path": "inherited.md"},
+        {"source_path": "null.md", "allowed_principals": None},
+        {"source_path": "other.md", "allowed_principals": ["team-b"]},
+        {"source_path": "public.md", "allowed_principals": ["*"]},
+        {"source_path": "empty.md", "allowed_principals": []},
+        {"source_path": "blank.md", "allowed_principals": ["  "]},
+    ]
+    batch = {
+        "collection": collection,
+        "allowed_principals": ["team-a"],
+        "documents": [{**doc, "content": "citrinesail"} for doc in documents],
+    }
+    assert client.post("/api/rag/ingest", json=batch).json()["ingested"] == len(documents)
+
+    def check(actor: str, expected: set[str]) -> None:
+        params = {"collection": collection, "actor": actor}
+        listed = client.get("/api/rag/documents", params=params).json()
+        hits = client.post("/api/rag/search", json={**params, "query": "citrinesail", "top_k": 10}).json()
+        assert {item["source_path"] for item in listed} == expected
+        assert {item["source_path"] for item in hits["results"]} == expected
+
+    check("guest", {"public.md"})
+    check("team-a", {"inherited.md", "null.md", "public.md"})
+    check("team-b", {"other.md", "public.md"})
+    batch["allowed_principals"] = []
+    assert client.post("/api/rag/ingest", json=batch).json()["ingested"] == 2
+    check("team-a", {"public.md"})
+    reset_settings_cache()

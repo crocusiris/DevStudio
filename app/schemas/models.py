@@ -69,7 +69,7 @@ class RagIngestItem(BaseModel):
     source_path: str
     content: str
     doc_type: str | None = None
-    allowed_principals: list[str] = Field(default_factory=lambda: ["*"])
+    allowed_principals: list[str] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

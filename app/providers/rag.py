@@ -150,9 +150,9 @@ def embed_text(text: str, dim: int | None = None) -> list[float]:
 
 
 def _normalized_principals(principals: list[str] | None) -> list[str]:
-    normalized = sorted({str(item).strip() for item in (principals or ["*"]) if str(item).strip()})
-    if not normalized:
+    if principals is None:
         return ["*"]
+    normalized = sorted({item.strip() for item in principals if item.strip()})
     return ["*"] if "*" in normalized else normalized
 
 

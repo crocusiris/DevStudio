@@ -15,5 +15,7 @@ All chunk boundaries enforce `tiktoken` (`cl100k_base`) token limits and token o
 ## Access Control (ACL) & Hybrid Retrieval
 - Documents store `allowed_principals_json` (default `["*"]`). Both document listing and search strictly filter by caller principals.
 - Default SQLite backend fuses Okapi BM25 + token-hash semantic similarity via Reciprocal Rank Fusion (RRF).
+- For batch ingestion, an omitted or null document ACL inherits the batch ACL. Omitting both defaults to public. An explicit document ACL replaces the batch ACL. Use `["*"]` for public access. An empty or whitespace-only list grants no access.
+- Before upgrading, identify earlier batches that relied on inheritance. Re-ingest affected sources with the intended ACL and review access to historical versions separately. The database cannot distinguish an earlier unintended public ACL from an explicit public grant.
 - Optional PostgreSQL + `pgvector` backend stores embeddings in `rag_chunk.embedding vector(n)` and fuses vector `<=>` candidates with BM25 via RRF.
 - Setting `DEVSTUDIO_RAG_RERANKER=llm` enables LLM reranking with automatic fallback to RRF on error.

@@ -132,7 +132,7 @@ class PgVectorStore:
                             int(chunk.get("token_count", 0)),
                             vector,
                             Jsonb(chunk.get("metadata") or {}),
-                            Jsonb(chunk.get("allowed_principals") or ["*"]),
+                            Jsonb(chunk.get("allowed_principals", ["*"])),
                             int(chunk.get("version") or 1),
                         ),
                     )

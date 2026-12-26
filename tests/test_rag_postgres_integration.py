@@ -65,6 +65,11 @@ def test_pgvector_hybrid_search_versioning_and_acl(tmp_path: Path, monkeypatch: 
         delegated = service.search(collection, "purple otter", actor="bob", principals=["operations"])
         assert delegated["results"][0]["source_path"] == "private/operations.md"
 
+        service.ingest_document(collection, "closed.md", "Indigoazure review", allowed_principals=[])
+        assert not store.hybrid_search(
+            collection, "Indigoazure", local_hash_embedding("Indigoazure"), principals=["*", "alice"]
+        )
+
         original = next(document for document in corpus["documents"] if document["source_path"] == "docs/rag-architecture.md")
         changed = service.ingest_document(
             collection,
