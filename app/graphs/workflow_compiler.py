@@ -794,74 +794,78 @@ class WorkflowCompilerService:
             raise ValueError(f"Workflow '{workflow_id}' not found")
         compiled = self.compile_to_langgraph(wf["definition"])
 
-        task, ctx = self.harness.create_task(
-            workflow_type="custom_workflow",
-            title=f"Workflow: {wf['name']}",
-            actor=actor,
-            project_id=project_id,
-            repo_path=repo_path,
-            input_payload={"workflow_id": workflow_id, "inputs": inputs or {}},
-        )
-        run_id = new_id("wfr")
-        now = utc_now_iso()
-        self.db.execute(
-            """
-            INSERT INTO workflow_runs (id, workflow_id, task_id, status, input_json, output_json, node_states_json, created_at)
-            VALUES (?, ?, ?, 'running', ?, '{}', '{}', ?)
-            """,
-            (run_id, workflow_id, ctx.task_id, to_json(inputs or {}), now),
-        )
+        with self.harness.execution() as task_id:
+            task, ctx = self.harness.create_task(
+                task_id=task_id,
+                workflow_type="custom_workflow",
+                title=f"Workflow: {wf['name']}",
+                actor=actor,
+                project_id=project_id,
+                repo_path=repo_path,
+                input_payload={"workflow_id": workflow_id, "inputs": inputs or {}},
+            )
+            run_id = new_id("wfr")
+            now = utc_now_iso()
+            self.db.execute(
+                """
+                INSERT INTO workflow_runs (id, workflow_id, task_id, status, input_json, definition_json,
+                                           workflow_version, output_json, node_states_json, created_at)
+                VALUES (?, ?, ?, 'running', ?, ?, ?, '{}', '{}', ?)
+                """,
+                (run_id, workflow_id, ctx.task_id, to_json(inputs or {}), to_json(wf["definition"]), wf["version"], now),
+            )
 
-        init_state: CompiledWorkflowState = {
-            "task_id": ctx.task_id,
-            "workflow_id": workflow_id,
-            "actor": actor,
-            "repo_path": repo_path,
-            "inputs": inputs or {},
-            "node_outputs": {},
-            "node_statuses": {},
-            "node_io_traces": {},
-            "executed_order": [],
-            "paused_node": None,
-            "approved_nodes": [],
-            "final_output": {},
-        }
-        return self._run_compiled(run_id, workflow_id, ctx.task_id, compiled, init_state, wf["definition"])
+            init_state: CompiledWorkflowState = {
+                "task_id": ctx.task_id,
+                "workflow_id": workflow_id,
+                "actor": actor,
+                "repo_path": repo_path,
+                "inputs": inputs or {},
+                "node_outputs": {},
+                "node_statuses": {},
+                "node_io_traces": {},
+                "executed_order": [],
+                "paused_node": None,
+                "approved_nodes": [],
+                "final_output": {},
+            }
+            return self._run_compiled(run_id, workflow_id, ctx.task_id, compiled, init_state, wf["definition"])
 
     def resume_workflow_run(
         self, task_id: str, decision: str, reviewer: str = "tech-lead", comment: str = "",
         approval_id: str | None = None,
     ) -> dict[str, Any]:
-        run_row = self.db.fetchone("SELECT * FROM workflow_runs WHERE task_id = ?", (task_id,))
-        if not run_row:
-            raise ValueError(f"No workflow run found for task '{task_id}'")
-        wf = self.get_workflow(run_row["workflow_id"])
-        if not wf:
-            raise ValueError(f"Workflow '{run_row['workflow_id']}' not found")
+        with self.harness.execution(task_id):
+            run_row = self.db.fetchone("SELECT * FROM workflow_runs WHERE task_id = ?", (task_id,))
+            if not run_row:
+                raise ValueError(f"No workflow run found for task '{task_id}'")
+            task = self.harness.get_task(task_id) or {}
+            cp = task.get("checkpoint") or {}
+            saved_state = dict(cp.get("state") or {})
+            paused_node = cp.get("node_name")
+            definition = from_json(run_row["definition_json"], {})
+            if decision == "approved":
+                if not definition:
+                    raise ValueError("Cannot resume without a verified workflow snapshot")
+                if (run_row["status"] != "waiting_approval" or not paused_node
+                        or paused_node != task.get("pending_node") or paused_node != saved_state.get("paused_node")
+                        or saved_state.get("task_id") != task_id or saved_state.get("workflow_id") != run_row["workflow_id"]
+                        or not any(n["id"] == paused_node and n["type"] == "human_approval" for n in definition["nodes"])):
+                    raise ValueError("Invalid workflow approval checkpoint")
+                # Compile before consuming the approval, even if the editor has since
+                # renamed, replaced or deleted the live definition.
+                compiled = self.compile_to_langgraph(definition, start_node_override=paused_node)
 
-        self.harness.decide_approval(
-            task_id=task_id, decision=decision, reviewer=reviewer, comment=comment, approval_id=approval_id,
-        )
-        if decision == "rejected":
-            self.db.execute(
-                "UPDATE workflow_runs SET status = 'rejected', completed_at = ? WHERE id = ?",
-                (utc_now_iso(), run_row["id"]),
+            self.harness.decide_approval(
+                task_id=task_id, decision=decision, reviewer=reviewer, comment=comment, approval_id=approval_id,
             )
-            return self.get_run(run_row["id"]) or {}
+            if decision == "rejected":
+                return self.get_run(run_row["id"]) or {}
 
-        task = self.harness.get_task(task_id)
-        cp = (task or {}).get("checkpoint") or {}
-        saved_state = dict(cp.get("state") or {})
-        paused_node = cp.get("node_name")
-        approved_nodes = list(saved_state.get("approved_nodes") or [])
-        if paused_node and paused_node not in approved_nodes:
-            approved_nodes.append(paused_node)
-        saved_state["approved_nodes"] = approved_nodes
-        saved_state["paused_node"] = None
-        saved_state["executed_order"] = []
-
-        compiled = self.compile_to_langgraph(wf["definition"], start_node_override=paused_node)
-        return self._run_compiled(run_row["id"], wf["id"], task_id, compiled, saved_state, wf["definition"])
+            saved_state["approved_nodes"] = [*(saved_state.get("approved_nodes") or []), paused_node]
+            saved_state["paused_node"] = None
+            saved_state["executed_order"] = []
+            return self._run_compiled(run_row["id"], run_row["workflow_id"], task_id, compiled, saved_state, definition)
 
     def _run_compiled(
         self,
@@ -890,24 +894,25 @@ class WorkflowCompilerService:
                     (to_json(final_state.get("node_outputs", {})), to_json(node_states_payload), run_id),
                 )
             else:
-                self.harness.artifacts.create(
-                    task_id=task_id,
-                    artifact_type="workflow_output",
-                    title=f"Workflow Run Output ({run_id})",
-                    content=to_json(final_state.get("node_outputs", {})),
-                    content_format="json",
-                    metadata={"workflow_id": workflow_id, "run_id": run_id, "taken_edges": taken_edges},
-                )
-                self.harness.complete_task(task_id, dict(final_state))
-                self.db.execute(
-                    "UPDATE workflow_runs SET status = 'completed', output_json = ?, node_states_json = ?, completed_at = ? WHERE id = ?",
-                    (
-                        to_json(final_state.get("node_outputs", {})),
-                        to_json(node_states_payload),
-                        utc_now_iso(),
-                        run_id,
-                    ),
-                )
+                with self.db.transaction(immediate=True) as conn:
+                    self.harness.artifacts.create(
+                        task_id=task_id, conn=conn,
+                        artifact_type="workflow_output",
+                        title=f"Workflow Run Output ({run_id})",
+                        content=to_json(final_state.get("node_outputs", {})),
+                        content_format="json",
+                        metadata={"workflow_id": workflow_id, "run_id": run_id, "taken_edges": taken_edges},
+                    )
+                    self.harness.complete_in_transaction(conn, task_id, dict(final_state))
+                    conn.execute(
+                        "UPDATE workflow_runs SET status = 'completed', output_json = ?, node_states_json = ?, completed_at = ? WHERE id = ?",
+                        (
+                            to_json(final_state.get("node_outputs", {})),
+                            to_json(node_states_payload),
+                            utc_now_iso(),
+                            run_id,
+                        ),
+                    )
         except Exception as exc:
             self.harness.fail_task(task_id, dict(state), error=str(exc), node_name="workflow_runner")
             self.db.execute(
@@ -936,6 +941,7 @@ class WorkflowCompilerService:
         return {
             "id": row["id"],
             "workflow_id": row["workflow_id"],
+            "workflow_version": row["workflow_version"],
             "task_id": row["task_id"],
             "status": row["status"],
             "inputs": from_json(row["input_json"], {}),

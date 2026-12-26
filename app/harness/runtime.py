@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
+
+from filelock import FileLock, Timeout
 
 from app.harness.artifacts import ArtifactStore
 from app.harness.context import TaskContext
@@ -25,6 +31,71 @@ class HarnessRuntime:
         self.artifacts = ArtifactStore(self.db)
         self.policy = PolicyEngine()
 
+    def _execution_lock(self, task_id: str) -> FileLock:
+        key = hashlib.sha256(task_id.encode()).hexdigest()[:32]
+        return FileLock(f"{self.db.db_path.resolve()}.{key}.lock", timeout=0)
+
+    @contextmanager
+    def execution(self, task_id: str | None = None) -> Iterator[str]:
+        """Hold an OS lock from before inserting/claiming a task until the graph exits."""
+        if task_id is None:
+            task_id = new_id("tsk")
+        lock = self._execution_lock(task_id)
+        try:
+            lock.acquire()
+        except Timeout as exc:
+            raise ValueError("Task execution is already in progress") from exc
+        try:
+            yield task_id
+        finally:
+            lock.release()
+
+    def recover_interrupted(self) -> None:
+        # A live worker owns its lock even if a new worker starts mid-request.
+        for row in self.db.fetchall("SELECT id FROM harness_tasks WHERE status = 'running'"):
+            try:
+                with self._execution_lock(row["id"]):
+                    self._recover_task(row["id"])
+            except Timeout:
+                continue
+
+    def _recover_task(self, task_id: str) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            task = conn.execute(
+                "SELECT * FROM harness_tasks WHERE id = ? AND status = 'running'", (task_id,)
+            ).fetchone()
+            if not task:
+                return
+            last = conn.execute(
+                """SELECT node_name, event_type FROM harness_events WHERE task_id = ?
+                   AND event_type IN ('node_entered', 'task_resumed', 'node_retried')
+                   ORDER BY seq DESC LIMIT 1""", (task_id,)
+            ).fetchone()
+            node = last["node_name"] if last else "planner"
+            if task["workflow_type"] == "custom_workflow":
+                node = "workflow_runner"
+            elif last and last["event_type"] == "task_resumed":
+                node = "reporter"
+            state = from_json(task["state_json"], {})
+            if not state:
+                # The worker may have died in the planner before the first checkpoint.
+                state = from_json(task["context_json"], {})
+                state.update(input_payload=from_json(task["input_json"], {}), completed_nodes=[])
+            now = utc_now_iso()
+            error = "Execution interrupted before completion"
+            conn.execute(
+                """UPDATE harness_tasks SET status = 'failed', state_json = ?, pending_node = ?,
+                   error = ?, updated_at = ?, completed_at = ? WHERE id = ?""",
+                (to_json(state), node, error, now, now, task_id),
+            )
+            conn.execute(
+                "UPDATE workflow_runs SET status = 'failed', completed_at = ? WHERE task_id = ?",
+                (now, task_id),
+            )
+            self.events.append_in_transaction(
+                conn, task_id, "task_failed", node_name=node, payload={"error": error, "interrupted": True}
+            )
+
     def create_task(
         self,
         workflow_type: str,
@@ -37,8 +108,9 @@ class HarnessRuntime:
         memory_scope_id: str = "default",
         require_approval: bool = False,
         input_payload: dict[str, Any] | None = None,
+        *, task_id: str | None = None,
     ) -> tuple[dict[str, Any], TaskContext]:
-        task_id = new_id("tsk")
+        task_id = task_id or new_id("tsk")
         now = utc_now_iso()
         ctx = TaskContext(
             task_id=task_id,
@@ -160,6 +232,7 @@ class HarnessRuntime:
                    error = NULL, updated_at = ? WHERE id = ?""",
                 (node_name, now, task_id),
             )
+            conn.execute("UPDATE workflow_runs SET status = 'waiting_approval' WHERE task_id = ?", (task_id,))
             self.events.append_in_transaction(
                 conn, task_id, "approval_requested", node_name=node_name,
                 payload={"approval_id": approval_id, "reason": reason},
@@ -219,6 +292,10 @@ class HarnessRuntime:
                 """,
                 (to_json(state), "running" if approved else "rejected", now, None if approved else now, task_id),
             )
+            conn.execute(
+                "UPDATE workflow_runs SET status = ?, completed_at = ? WHERE task_id = ?",
+                ("running" if approved else "rejected", None if approved else now, task_id),
+            )
             self.events.append_in_transaction(
                 conn, task_id, "approval_granted" if approved else "approval_rejected",
                 node_name=pending["node_name"], actor=reviewer,
@@ -249,12 +326,20 @@ class HarnessRuntime:
         )
 
     def complete_task(self, task_id: str, state: dict[str, Any]) -> None:
-        self.update_state(task_id, state=state, status="completed", pending_node=None, error=None)
-        self.events.append(
-            task_id,
-            "task_completed",
-            node_name="harness",
-            payload={"summary_keys": sorted(state.keys())},
+        with self.db.transaction(immediate=True) as conn:
+            self.complete_in_transaction(conn, task_id, state)
+
+    def complete_in_transaction(
+        self, conn: sqlite3.Connection, task_id: str, state: dict[str, Any],
+    ) -> None:
+        now = utc_now_iso()
+        conn.execute(
+            """UPDATE harness_tasks SET state_json = ?, status = 'completed', pending_node = NULL,
+               error = NULL, updated_at = ?, completed_at = ? WHERE id = ?""",
+            (to_json(state), now, now, task_id),
+        )
+        self.events.append_in_transaction(
+            conn, task_id, "task_completed", node_name="harness", payload={"summary_keys": sorted(state)}
         )
 
     def fail_task(self, task_id: str, state: dict[str, Any], error: str, node_name: str = "harness") -> None:

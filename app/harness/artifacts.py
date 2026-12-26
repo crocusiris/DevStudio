@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from app.persistence.db import Database, from_json, get_db, new_id, to_json, utc_now_iso
@@ -20,10 +21,11 @@ class ArtifactStore:
         content_format: str = "markdown",
         project_id: str | None = None,
         metadata: dict[str, Any] | None = None,
+        *, conn: sqlite3.Connection | None = None,
     ) -> dict[str, Any]:
         aid = new_id("art")
         now = utc_now_iso()
-        self.db.execute(
+        (conn or self.db).execute(
             """
             INSERT INTO harness_artifacts
                 (id, task_id, project_id, artifact_type, title, content_format, content, metadata_json, created_at)

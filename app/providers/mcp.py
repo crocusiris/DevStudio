@@ -23,11 +23,23 @@ class McpService:
         self._seed_default_server()
 
     def _seed_default_server(self) -> None:
-        existing = self.db.fetchone("SELECT id FROM mcp_servers WHERE name = ?", ("devstudio-local-mcp",))
-        if existing:
-            return
+        existing = self.db.fetchone("SELECT * FROM mcp_servers WHERE name = ?", ("devstudio-local-mcp",))
         script_path = str(self.settings.resource_root / "scripts" / "mcp_demo_server.py")
         now = utc_now_iso()
+        description = "Built-in DevStudio local stdio MCP server (repo summary, git commits, dependency check)"
+        if existing:
+            args = from_json(existing["args_json"], [])
+            managed = existing["description"] in {
+                description, "Repository tools supplied by the DevStudio local MCP demo server",
+            }
+            if (managed and existing["transport"] == "stdio" and len(args) == 1
+                    and str(args[0]).replace("\\", "/").endswith("/scripts/mcp_demo_server.py")
+                    and (args != [script_path] or not Path(existing["command"]).is_file())):
+                self.db.execute(
+                    "UPDATE mcp_servers SET command = ?, args_json = ?, updated_at = ? WHERE id = ?",
+                    (sys.executable, to_json([script_path]), now, existing["id"]),
+                )
+            return
         sid = new_id("mcp")
         self.db.execute(
             """
@@ -40,7 +52,7 @@ class McpService:
                 "devstudio-local-mcp",
                 sys.executable,
                 to_json([script_path]),
-                "Built-in DevStudio local stdio MCP server (repo summary, git commits, dependency check)",
+                description,
                 now,
                 now,
             ),

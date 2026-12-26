@@ -255,23 +255,7 @@ class MultiAgentOrchestrator:
             tid = state["task_id"]
             self.harness.events.append(tid, "node_entered", node_name="reporter")
             rep = self.reporter.build_report(dict(state), task_id=tid)
-            art = self.harness.artifacts.create(
-                task_id=tid,
-                project_id=state.get("project_id"),
-                artifact_type=f"{state['workflow_type']}_report",
-                title=rep["title"],
-                content=rep["markdown"],
-                content_format="markdown",
-                metadata={"workflow_type": state["workflow_type"], "trace_id": rep["llm_trace_id"]},
-            )
-            self.harness.events.append(
-                tid,
-                "artifact_created",
-                node_name="reporter",
-                payload={"artifact_id": art["id"], "title": art["title"]},
-            )
             completed = list(state.get("completed_nodes", [])) + ["reporter"]
-            self.harness.events.append(tid, "node_completed", node_name="reporter", payload={"artifact_id": art["id"]})
             return {**state, "report": rep, "paused_for_approval": False, "completed_nodes": completed}
 
         def track(name: str, fn):
@@ -346,101 +330,128 @@ class MultiAgentOrchestrator:
         require_approval: bool = False,
         input_payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        task, ctx = self.harness.create_task(
-            workflow_type=workflow_type,
-            title=title or f"{workflow_type} - {repo_path}",
-            actor=actor,
-            project_id=project_id,
-            repo_path=repo_path,
-            collection=collection,
-            memory_scope_type=memory_scope_type,
-            memory_scope_id=memory_scope_id,
-            require_approval=require_approval,
-            input_payload=input_payload,
-        )
-        init_state: MultiAgentState = {
-            "task_id": ctx.task_id,
-            "workflow_type": workflow_type,
-            "title": ctx.title,
-            "actor": actor,
-            "project_id": project_id,
-            "repo_path": repo_path,
-            "collection": collection,
-            "memory_scope_type": memory_scope_type,
-            "memory_scope_id": memory_scope_id,
-            "require_approval": require_approval,
-            "input_payload": input_payload or {},
-            "completed_nodes": [],
-            "paused_for_approval": False,
-        }
-        return self._run_graph(ctx.task_id, init_state, start_from="planner")
+        with self.harness.execution() as task_id:
+            task, ctx = self.harness.create_task(
+                task_id=task_id,
+                workflow_type=workflow_type,
+                title=title or f"{workflow_type} - {repo_path}",
+                actor=actor,
+                project_id=project_id,
+                repo_path=repo_path,
+                collection=collection,
+                memory_scope_type=memory_scope_type,
+                memory_scope_id=memory_scope_id,
+                require_approval=require_approval,
+                input_payload=input_payload,
+            )
+            init_state: MultiAgentState = {
+                "task_id": ctx.task_id,
+                "workflow_type": workflow_type,
+                "title": ctx.title,
+                "actor": actor,
+                "project_id": project_id,
+                "repo_path": repo_path,
+                "collection": collection,
+                "memory_scope_type": memory_scope_type,
+                "memory_scope_id": memory_scope_id,
+                "require_approval": require_approval,
+                "input_payload": input_payload or {},
+                "completed_nodes": [],
+                "paused_for_approval": False,
+            }
+            return self._run_graph(ctx.task_id, init_state, start_from="planner")
 
     def resume_after_approval(
         self, task_id: str, decision: str, reviewer: str = "tech-lead", comment: str = "",
         approval_id: str | None = None,
     ) -> dict[str, Any]:
-        self.harness.decide_approval(
-            task_id=task_id, decision=decision, reviewer=reviewer, comment=comment, approval_id=approval_id,
-        )
-        task = self.harness.get_task(task_id)
-        if not task:
-            raise ValueError(f"Task '{task_id}' not found")
-        if decision == "rejected":
-            return task
-        cp = task.get("checkpoint") or {}
-        state = dict(cp.get("state") or task.get("state") or {})
-        state["approval_status"] = "approved"
-        state["approval_reviewer"] = reviewer
-        state["approval_comment"] = comment
-        state["paused_for_approval"] = False
-        next_nodes = cp.get("next_nodes") or ["reporter"]
-        start_from = next_nodes[0] if next_nodes else "reporter"
-        return self._run_graph(task_id, state, start_from=start_from)
+        with self.harness.execution(task_id):
+            self.harness.decide_approval(
+                task_id=task_id, decision=decision, reviewer=reviewer, comment=comment, approval_id=approval_id,
+            )
+            task = self.harness.get_task(task_id)
+            if not task:
+                raise ValueError(f"Task '{task_id}' not found")
+            if decision == "rejected":
+                return task
+            cp = task.get("checkpoint") or {}
+            state = dict(cp.get("state") or task.get("state") or {})
+            state["approval_status"] = "approved"
+            state["approval_reviewer"] = reviewer
+            state["approval_comment"] = comment
+            state["paused_for_approval"] = False
+            next_nodes = cp.get("next_nodes") or ["reporter"]
+            start_from = next_nodes[0] if next_nodes else "reporter"
+            return self._run_graph(task_id, state, start_from=start_from)
 
     def retry_task(self, task_id: str, node_name: str | None = None, actor: str = "developer") -> dict[str, Any]:
-        task = self.harness.get_task(task_id)
-        if not task:
-            raise ValueError(f"Task '{task_id}' not found")
-        if task.get("workflow_type") == "custom_workflow":
-            raise ValueError("Custom workflow tasks cannot be retried from the business graph")
-        if task.get("status") in {"waiting_approval", "rejected"}:
-            raise ValueError("Retry cannot bypass a pending or rejected approval")
-        if any(item.get("status") == "pending" for item in task.get("approvals") or []):
-            raise ValueError("Retry cannot bypass a pending approval")
-        if task.get("status") not in {"failed", "completed"}:
-            raise ValueError("Only failed or completed tasks can be retried")
-        cp = task.get("checkpoint") or {}
-        state = dict(cp.get("state") or task.get("state") or {})
-        live = task.get("state") or {}
-        for key in ("approval_status", "approval_reviewer", "approval_comment"):
-            if live.get(key):
-                state[key] = live[key]
-        if not state:
-            raise ValueError("Task has no resumable state")
-        allowed = {
-            "pr_review": {"planner", "analyzer", "reviewer", "rag_agent", "supervisor", "reporter"},
-            "onboarding": {"planner", "analyzer", "rag_agent", "onboarding", "supervisor", "reporter"},
-            "architecture_governance": {"planner", "analyzer", "rag_agent", "supervisor", "reporter"},
-        }.get(task.get("workflow_type"), set())
-        if node_name:
-            target = node_name
-        elif task.get("status") == "failed":
-            target = task.get("pending_node") or cp.get("node_name") or "planner"
-        else:
-            target = "reporter"
-        if target not in allowed:
-            raise ValueError(f"Node '{target}' cannot be retried for this workflow")
-        self.harness.record_retry(task_id, target, actor=actor)
-        self.harness.update_state(task_id, state=state, status="running", pending_node=None, error=None)
-        return self._run_graph(task_id, state, start_from=target)
+        with self.harness.execution(task_id):
+            task = self.harness.get_task(task_id)
+            if not task:
+                raise ValueError(f"Task '{task_id}' not found")
+            if task.get("workflow_type") == "custom_workflow":
+                raise ValueError("Custom workflow tasks cannot be retried from the business graph")
+            if task.get("status") in {"waiting_approval", "rejected"}:
+                raise ValueError("Retry cannot bypass a pending or rejected approval")
+            if any(item.get("status") == "pending" for item in task.get("approvals") or []):
+                raise ValueError("Retry cannot bypass a pending approval")
+            if task.get("status") not in {"failed", "completed"}:
+                raise ValueError("Only failed or completed tasks can be retried")
+            cp = task.get("checkpoint") or {}
+            state = dict(cp.get("state") or task.get("state") or {})
+            live = task.get("state") or {}
+            for key in ("approval_status", "approval_reviewer", "approval_comment"):
+                if live.get(key):
+                    state[key] = live[key]
+            if not state:
+                raise ValueError("Task has no resumable state")
+            allowed = {
+                "pr_review": {"planner", "analyzer", "reviewer", "rag_agent", "supervisor", "reporter"},
+                "onboarding": {"planner", "analyzer", "rag_agent", "onboarding", "supervisor", "reporter"},
+                "architecture_governance": {"planner", "analyzer", "rag_agent", "supervisor", "reporter"},
+            }.get(task.get("workflow_type"), set())
+            if node_name:
+                target = node_name
+            elif task.get("status") == "failed":
+                target = task.get("pending_node") or cp.get("node_name") or "planner"
+            else:
+                target = "reporter"
+            if target not in allowed:
+                raise ValueError(f"Node '{target}' cannot be retried for this workflow")
+            self.harness.record_retry(task_id, target, actor=actor)
+            self.harness.update_state(task_id, state=state, status="running", pending_node=None, error=None)
+            return self._run_graph(task_id, state, start_from=target)
+
+    def _publish_report(self, task_id: str, state: MultiAgentState) -> None:
+        # A crash must never leave a published report on a retryable task.
+        rep = state["report"]
+        with self.harness.db.transaction(immediate=True) as conn:
+            art = self.harness.artifacts.create(
+                task_id=task_id,
+                project_id=state.get("project_id"),
+                artifact_type=f"{state['workflow_type']}_report",
+                title=rep["title"],
+                content=rep["markdown"],
+                content_format="markdown",
+                metadata={"workflow_type": state["workflow_type"], "trace_id": rep["llm_trace_id"]},
+                conn=conn,
+            )
+            self.harness.events.append_in_transaction(
+                conn, task_id, "artifact_created", node_name="reporter",
+                payload={"artifact_id": art["id"], "title": art["title"]},
+            )
+            self.harness.events.append_in_transaction(
+                conn, task_id, "node_completed", node_name="reporter", payload={"artifact_id": art["id"]},
+            )
+            self.harness.complete_in_transaction(conn, task_id, dict(state))
 
     def _run_graph(self, task_id: str, state: MultiAgentState, start_from: str) -> dict[str, Any]:
         current = {"node": start_from}
-        graph = self._build_graph(start_from=start_from, current=current)
         try:
+            graph = self._build_graph(start_from=start_from, current=current)
             final_state = graph.invoke(state)
             if not final_state.get("paused_for_approval"):
-                self.harness.complete_task(task_id, dict(final_state))
+                self._publish_report(task_id, final_state)
         except Exception as exc:
             latest = self.harness.get_task(task_id) or {}
             checkpoint_state = dict((latest.get("checkpoint") or {}).get("state") or state)

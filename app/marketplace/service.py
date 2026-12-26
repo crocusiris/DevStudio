@@ -72,10 +72,44 @@ class MarketplaceService:
                 (package_code,),
             )
             if existing:
+                if existing["source_type"] == "builtin":
+                    self._relocate_builtin(existing)
                 results.append(self._format_package(existing))
             else:
                 results.append(self.install_package("builtin", package_code, auto_approve_console=False))
         return results
+
+    def _relocate_builtin(self, package: dict) -> None:
+        """Repair paths owned by the built-in manifest without reinstalling or granting permissions."""
+        code = package["package_code"]
+        directory = BUILTIN_PACKS_DIR / code
+        manifest_path = directory / "plugin.json"
+        url = manifest_path.as_uri()
+        if package["source_url"] == url:
+            return
+        manifest = _read_manifest(manifest_path)
+        with self.db.transaction(immediate=True) as conn:
+            for spec in manifest.get("skills", []):
+                if not spec.get("package_path"):
+                    continue
+                skill_code = spec["skill_code"]
+                row = conn.execute(
+                    "SELECT package_path FROM skills WHERE skill_code = ? AND source_package_id = ?",
+                    (skill_code, code),
+                ).fetchone()
+                suffix = f"/builtin_packs/{code}/{spec['package_path']}"
+                if not row or not row["package_path"].replace("\\", "/").endswith(suffix):
+                    continue
+                path = str(_resolve_package_path(directory, spec["package_path"]))
+                conn.execute("UPDATE skills SET package_path = ? WHERE skill_code = ?", (path, skill_code))
+                for version in conn.execute("SELECT * FROM skill_versions WHERE skill_code = ?", (skill_code,)):
+                    snapshot = from_json(version["snapshot_json"], {})
+                    if snapshot.get("source_package_id") == code and snapshot.get("package_path") == row["package_path"]:
+                        snapshot["package_path"] = path
+                        conn.execute("UPDATE skill_versions SET snapshot_json = ? WHERE id = ?",
+                                     (to_json(snapshot), version["id"]))
+            conn.execute("UPDATE marketplace_packages SET source_url = ? WHERE id = ?", (url, package["id"]))
+        package["source_url"] = url
 
     def list_catalog(self) -> list[dict]:
         installed = {

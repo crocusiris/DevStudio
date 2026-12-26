@@ -93,3 +93,25 @@ def test_api_fallback_and_rag_validation(client: TestClient, tmp_path: Path, mon
     doc = {"source_path": "token.txt", "content": "Literal <|endoftext|> text"}
     response = client.post("/api/rag/ingest", json={"documents": [doc]})
     assert response.json()["ingested"] == 1
+
+
+def test_relocation_preserves_user_paths_and_grants(client: TestClient, tmp_path: Path) -> None:
+    container = get_container()
+    db = container.db
+    custom = container.projects.create("User project", str(tmp_path / "mine"))
+    db.execute("UPDATE projects SET root_path = 'old' WHERE id <> ?", (custom["id"],))
+    db.execute("UPDATE mcp_servers SET args_json = ? WHERE name = 'devstudio-local-mcp'",
+               ('["/old/scripts/mcp_demo_server.py"]',))
+    db.execute("UPDATE marketplace_packages SET source_url = 'file:///old/plugin.json'")
+    db.execute("UPDATE skills SET package_path = ?, enabled = 0 WHERE skill_code = 'code_complexity_audit'",
+               ("/old/app/marketplace/builtin_packs/code_quality_scanner/skills/code_complexity_audit",))
+    approvals = db.fetchall("SELECT * FROM skill_approvals")
+    reset_container(db)
+    projects = {p["id"]: p for p in client.get("/api/projects").json()}
+    assert projects[custom["id"]]["root_path"] == custom["root_path"]
+    assert all(p["root_path"] != "old" for p in projects.values())
+    skill = get_container().skills.get_skill("code_complexity_audit")
+    assert (Path(skill["package_path"]) / "run.py").is_file()
+    assert not skill["enabled"] and approvals == db.fetchall("SELECT * FROM skill_approvals")
+    server = client.get("/api/mcp/servers").json()[0]
+    assert client.post(f"/api/mcp/servers/{server['id']}/discover").raise_for_status().json()

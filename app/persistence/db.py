@@ -366,6 +366,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     task_id TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'running',
     input_json TEXT NOT NULL DEFAULT '{}',
+    definition_json TEXT,
+    workflow_version INTEGER,
     output_json TEXT NOT NULL DEFAULT '{}',
     node_states_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
@@ -450,6 +452,18 @@ class Database:
                 conn.execute("BEGIN IMMEDIATE")
                 self._ensure_event_sequences(conn)
                 self._ensure_document_versions(conn)
+                columns = {r["name"] for r in conn.execute("PRAGMA table_info(workflow_runs)")}
+                if "definition_json" not in columns:
+                    conn.execute("ALTER TABLE workflow_runs ADD COLUMN definition_json TEXT")
+                    conn.execute("ALTER TABLE workflow_runs ADD COLUMN workflow_version INTEGER")
+                    # Only a never-edited legacy workflow has an unambiguous definition.
+                    conn.execute("""
+                        UPDATE workflow_runs SET workflow_version = 1, definition_json = (
+                            SELECT definition_json FROM workflows WHERE id = workflow_runs.workflow_id
+                        ) WHERE workflow_id IN (SELECT id FROM workflows WHERE version = 1)
+                          AND status IN ('running', 'waiting_approval')
+                    """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_runs_task ON workflow_runs(task_id)")
                 conn.commit()
             finally:
                 conn.close()

@@ -364,3 +364,30 @@ def test_visual_human_approval_rejection_and_resume(
         assert resumed["node_statuses"]["downstream"] == "completed"
         assert resumed["node_statuses"]["end"] == "completed"
         assert resumed["outputs"]["approval"]["approved"] is True
+
+
+@pytest.mark.parametrize("change", ["update", "delete", "missing_snapshot"])
+def test_waiting_runs_pin_the_original_graph(compiler: WorkflowCompilerService, change: str) -> None:
+    definition = {
+        "nodes": [_node("start", "start"), _node("gate", "human_approval"), _node("end", "end")],
+        "edges": [{"id": "a", "source": "start", "target": "gate"},
+                  {"id": "b", "source": "gate", "target": "end"}],
+    }
+    workflow = compiler.create_workflow("Original", "", definition)
+    run = compiler.execute_workflow(workflow["id"])
+    assert run["workflow_version"] == 1
+    if change == "delete":
+        assert compiler.delete_workflow(workflow["id"])
+    elif change == "update":
+        compiler.update_workflow(workflow["id"], "Updated", "", {"nodes": [], "edges": []})
+    else:
+        compiler.db.execute("UPDATE workflow_runs SET definition_json = NULL WHERE id = ?", (run["id"],))
+        with pytest.raises(ValueError, match="snapshot"):
+            compiler.resume_workflow_run(run["task_id"], "approved")
+        assert compiler.get_run(run["id"])["task"]["approvals"][0]["status"] == "pending"
+        assert compiler.resume_workflow_run(run["task_id"], "rejected")["status"] == "rejected"
+        return
+    saved = compiler.resume_workflow_run(run["task_id"], "approved")
+    assert saved["status"] == saved["task"]["status"] == "completed"
+    assert saved["outputs"]["gate"]["approved"] is True
+    assert len(saved["task"]["artifacts"]) == 1

@@ -4,6 +4,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from filelock import FileLock
+
 from app.agents.memory_agent import MemoryService
 from app.agents.project_analyzer import ProjectAnalyzer
 from app.benchmarks.engine import BenchmarkEngine
@@ -27,16 +29,21 @@ class ProjectStore:
         self._seed_self_project()
 
     def _seed_self_project(self) -> None:
-        existing = self.db.fetchone("SELECT COUNT(*) AS cnt FROM projects")
-        if existing and int(existing["cnt"]) > 0:
-            return
+        name = "DevStudio (Current Workspace)"
+        description = "Self-hosted DevStudio open-source multi-agent engineering governance repository."
         root = str(get_settings().project_root)
-        self.create(
-            name="DevStudio (Current Workspace)",
-            root_path=root,
-            description="Self-hosted DevStudio open-source multi-agent engineering governance repository.",
-            default_branch="master",
-        )
+        first = self.db.fetchone("SELECT * FROM projects ORDER BY rowid LIMIT 1")
+        if not first:
+            self.create(name, root, description, default_branch="master", metadata={"managed_workspace": True})
+            return
+        metadata = from_json(first["metadata_json"], {})
+        legacy = (not metadata and first["name"] == name and first["description"] == description
+                  and first["default_branch"] == "master")
+        if (legacy or metadata.get("managed_workspace")) and first["root_path"] != root:
+            self.db.execute(
+                "UPDATE projects SET root_path = ?, metadata_json = ?, updated_at = ? WHERE id = ?",
+                (root, to_json({**metadata, "managed_workspace": True}), utc_now_iso(), first["id"]),
+            )
 
     def create(
         self,
@@ -98,12 +105,20 @@ class ServiceContainer:
 
     def __init__(self, db: Database | None = None) -> None:
         self.settings = get_settings()
-        self.db = db or get_db()
+        path = db.db_path if db is not None else self.settings.resolved_db_path
+        # Several seeders span multiple transactions and start local processes.
+        # Serialize bootstrap across Uvicorn workers without holding a SQLite write lock.
+        with FileLock(f"{path.resolve()}.startup.lock", timeout=120):
+            self.db = db or get_db()
+            self._initialize()
+
+    def _initialize(self) -> None:
         self.projects = ProjectStore(self.db)
         self.llm = LLMProvider(self.db)
         self.rag = RagService(db=self.db, llm_provider=self.llm)
         self.mcp = McpService(db=self.db)
         self.harness = HarnessRuntime(db=self.db)
+        self.harness.recover_interrupted()
         self.memory = MemoryService(db=self.db, llm_provider=self.llm, rag_service=self.rag)
         self.skills = SkillRegistry(
             db=self.db,

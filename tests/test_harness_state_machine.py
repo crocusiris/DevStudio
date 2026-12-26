@@ -337,3 +337,41 @@ def test_task_api_error_contracts_for_missing_task_and_missing_approval(
     )
     assert no_pending.status_code == 400
     assert "No pending approval" in no_pending.json()["detail"]
+
+
+def test_worker_restart_recovers_only_unowned_tasks(client: TestClient, tmp_path: Path) -> None:
+    service = get_container()
+    harness = service.harness
+    with harness.execution() as tid:
+        harness.create_task("onboarding", "Resume me", repo_path=str(tmp_path), task_id=tid,
+                            input_payload={"learning_goal": "recovery"})
+        harness.events.append(tid, "node_entered", node_name="planner")
+        from app.harness.runtime import HarnessRuntime
+
+        other = HarnessRuntime(Database(harness.db.db_path))
+        other.recover_interrupted()
+        assert harness.get_task(tid)["status"] == "running"
+
+    other.recover_interrupted()
+    other.recover_interrupted()
+    failed = harness.get_task(tid)
+    assert failed["status"] == "failed" and failed["pending_node"] == "planner"
+    assert len([e for e in failed["events"] if e["event_type"] == "task_failed"]) == 1
+    retried = client.post(f"/api/tasks/{tid}/retry", json={}).raise_for_status().json()
+    assert retried["status"] == "completed" and len(retried["artifacts"]) == 1
+    assert retried["state"]["input_payload"]["learning_goal"] == "recovery"
+
+
+def test_failed_final_commit_leaves_no_partial_report(client: TestClient, tmp_path: Path) -> None:
+    db = get_container().db
+    db.execute(
+        """CREATE TRIGGER fail_completion BEFORE INSERT ON harness_events
+           WHEN NEW.event_type = 'task_completed'
+           BEGIN SELECT RAISE(ABORT, 'completion unavailable'); END"""
+    )
+    failed = client.post("/api/tasks", json={"workflow_type": "onboarding", "repo_path": str(tmp_path)}).json()
+    assert failed["status"] == "failed" and failed["artifacts"] == []
+    assert "artifact_created" not in _event_types(failed)
+    db.execute("DROP TRIGGER fail_completion")
+    retried = client.post(f"/api/tasks/{failed['id']}/retry", json={}).json()
+    assert retried["status"] == "completed" and len(retried["artifacts"]) == 1
