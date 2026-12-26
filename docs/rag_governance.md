@@ -19,3 +19,7 @@ All chunk boundaries enforce `tiktoken` (`cl100k_base`) token limits and token o
 - Before upgrading, identify earlier batches that relied on inheritance. Re-ingest affected sources with the intended ACL and review access to historical versions separately. The database cannot distinguish an earlier unintended public ACL from an explicit public grant.
 - Optional PostgreSQL + `pgvector` backend stores embeddings in `rag_chunk.embedding vector(n)` and fuses vector `<=>` candidates with BM25 via RRF.
 - Setting `DEVSTUDIO_RAG_RERANKER=llm` enables LLM reranking with automatic fallback to RRF on error.
+
+## Memory lifecycle and the vector mirror
+
+Expiry, replacement and deletion retire the current SQLite document and chunks in the same transaction as the memory state change. The service then retires that document ID in PostgreSQL. Default search checks the local version and ACL before reranking. If the mirror returns a retired document, the service retries deactivation and uses SQLite for that query. Historical versions remain available for explicit, ACL-filtered history queries.

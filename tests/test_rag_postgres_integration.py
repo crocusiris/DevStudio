@@ -6,13 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from app.config import Settings
+from app.agents.memory_agent import MemoryService
+from app.config import Settings, reset_settings_cache
 from app.persistence.db import Database
 from app.persistence.pgvector_store import PgVectorStore
 from app.providers.rag import RagService, local_hash_embedding
 
 
-def test_pgvector_hybrid_search_versioning_and_acl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def pg_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     settings = Settings()
     if not settings.test_pgvector:
         pytest.skip("Set DEVSTUDIO_TEST_PGVECTOR=1 to run the pgvector integration test")
@@ -29,9 +31,19 @@ def test_pgvector_hybrid_search_versioning_and_acl(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv("DEVSTUDIO_PGVECTOR_DSN", dsn)
     monkeypatch.setenv("DEVSTUDIO_EMBEDDING_API_KEY", "")
     monkeypatch.setenv("DEVSTUDIO_EMBEDDING_DIM", "128")
+    reset_settings_cache()
+    try:
+        service = RagService(Database(tmp_path / "postgres-integration.db"))
+        service.pgvector_store = store
+        yield service
+    finally:
+        reset_settings_cache()
+
+
+def test_pgvector_hybrid_search_versioning_and_acl(pg_service: RagService) -> None:
     collection = f"rag_it_{uuid.uuid4().hex}"
-    service = RagService(Database(tmp_path / "postgres-integration.db"))
-    service.pgvector_store = store
+    service = pg_service
+    store = service.pgvector_store
     corpus_path = Path(__file__).parent / "data" / "rag_chunking_gold.json"
     corpus = json.loads(corpus_path.read_text(encoding="utf-8"))
 
@@ -104,3 +116,41 @@ def test_pgvector_hybrid_search_versioning_and_acl(tmp_path: Path, monkeypatch: 
         assert direct_versions == {1, 2}
     finally:
         service.delete_collection(collection)
+
+
+def test_memory_expiry_refresh_and_delete_with_mirror_outage(
+    pg_service: RagService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scope = uuid.uuid4().hex
+    collection = f"memory_project_{scope}"
+    actor = f"project:{scope}"
+    store = pg_service.pgvector_store
+    memory = MemoryService(db=pg_service.db, rag_service=pg_service)
+
+    def raw_hits():
+        return store.hybrid_search(collection, "indigoberyl", local_hash_embedding("indigoberyl"), principals=[actor])
+
+    def offline(_ids):
+        raise OSError("simulated mirror outage")
+
+    try:
+        candidate = memory.extract_candidates("I prefer indigoberyl reports.", scope_id=scope)[0]
+        item = memory.review_candidate(candidate["id"])["memory"]
+        assert len(raw_hits()) == 1
+        memory.run_expiry_sweep(item["review_due_at"])
+        assert not raw_hits()
+        memory.refresh_memory(item["id"])
+        assert len(raw_hits()) == 1
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "deactivate_documents", offline)
+            memory.delete_memory(item["id"])
+            assert len(raw_hits()) == 1
+            hits = pg_service.search(collection, "indigoberyl", actor=actor)
+            assert hits["backend"] == "sqlite"
+            assert hits["results"] == []
+        # Read repair handles both interrupted writes and stale pre-upgrade rows.
+        assert not pg_service.search(collection, "indigoberyl", actor=actor)["results"]
+        assert not raw_hits()
+        assert pg_service.search(collection, "indigoberyl", actor=actor)["backend"] == "pgvector"
+    finally:
+        pg_service.delete_collection(collection)

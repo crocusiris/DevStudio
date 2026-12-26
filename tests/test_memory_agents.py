@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
+
 from app.agents.code_reviewer import CodeReviewer
 from app.agents.learning_coach import LearningCoach
 from app.agents.memory_agent import MemoryService
@@ -70,6 +72,16 @@ def test_memory_lifecycle_conflict_scope_and_90_day_decay(tmp_path: Path) -> Non
     refreshed = mem.refresh_memory(new_pref["id"], actor="alice")
     assert refreshed["status"] == "active"
     assert refreshed["expired_at"] is None
+
+    def visible_ids() -> set[str]:
+        docs = rag.list_documents("memory_project_proj-alpha", actor="project:proj-alpha")
+        return {d["metadata"]["memory_id"] for d in docs}
+
+    assert visible_ids() == {rule_confirmed["id"], new_pref["id"]}
+    mem.delete_memory(new_pref["id"])
+    assert visible_ids() == {rule_confirmed["id"]}
+    with pytest.raises(ValueError, match="deleted"):
+        mem.update_memory(new_pref["id"], content="A stale update")
 
 
 def test_project_analyzer_code_reviewer_and_learning_coach(tmp_path: Path) -> None:

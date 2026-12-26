@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 from collections import Counter
@@ -454,6 +455,42 @@ class RagService:
                 pass
         return deleted
 
+    def deactivate_mirror_documents(self, document_ids: list[str]) -> None:
+        if self.pgvector_store is None:
+            return
+        try:
+            self.pgvector_store.deactivate_documents(document_ids)
+        except Exception:
+            # SQLite remains authoritative. Search retries stale mirror rows.
+            logging.getLogger(__name__).warning("Could not retire %d mirrored documents", len(document_ids))
+
+    def _mirror_results_visible(
+        self,
+        results: list[dict[str, Any]],
+        collection: str,
+        actor: str,
+        principals: list[str] | None,
+        include_expired_versions: bool,
+    ) -> bool:
+        """Check the local version and ACL before passing any snippet to a reranker."""
+        ids = {item["document_id"] for item in results}
+        if not ids:
+            return True
+        placeholders = ",".join("?" for _ in ids)
+        rows = self.db.fetchall(
+            f"""SELECT id, is_current, allowed_principals_json FROM rag_documents
+                WHERE collection = ? AND id IN ({placeholders})""",
+            (collection, *ids),
+        )
+        stale = [row["id"] for row in rows if not row["is_current"]]
+        if stale and not include_expired_versions:
+            self.deactivate_mirror_documents(stale)
+            return False
+        return len(rows) == len(ids) and all(
+            _acl_allows(from_json(row["allowed_principals_json"], []), actor, principals)
+            for row in rows
+        )
+
     def search(
         self,
         collection: str,
@@ -482,19 +519,12 @@ class RagService:
                     principals=sorted({actor, *(principals or [])}),
                     include_expired_versions=include_expired_versions,
                 )
-                results = [self._normalize_result(result) for result in results]
-                backend = "pgvector"
+                if self._mirror_results_visible(results, collection, actor, principals, include_expired_versions):
+                    results = [self._normalize_result(result) for result in results]
+                    backend = "pgvector"
             except Exception:
-                results = self._sqlite_search(
-                    collection,
-                    query,
-                    candidate_count,
-                    actor,
-                    principals,
-                    include_expired_versions,
-                )
-                backend = "sqlite"
-        else:
+                logging.getLogger(__name__).warning("Vector search unavailable, using SQLite")
+        if backend == "sqlite":
             results = self._sqlite_search(
                 collection,
                 query,

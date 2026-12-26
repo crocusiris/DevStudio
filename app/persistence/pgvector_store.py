@@ -56,6 +56,9 @@ class PgVectorStore:
                     "ON rag_chunk (collection, is_current)"
                 )
                 cursor.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_rag_chunk_document ON rag_chunk (document_id)"
+                )
+                cursor.execute(
                     "CREATE INDEX IF NOT EXISTS idx_rag_chunk_source "
                     "ON rag_chunk (collection, source_path)"
                 )
@@ -138,6 +141,17 @@ class PgVectorStore:
                     )
             conn.commit()
         return len(chunks)
+
+    def deactivate_documents(self, document_ids: list[str]) -> None:
+        """Retire exact document versions without touching a concurrent refresh."""
+        if not document_ids:
+            return
+        with self._connect() as conn:
+            conn.execute(
+                """UPDATE rag_chunk SET is_current = FALSE, valid_to = NOW()
+                   WHERE document_id = ANY(%s::text[]) AND is_current""",
+                (document_ids,),
+            )
 
     def hybrid_search(
         self,

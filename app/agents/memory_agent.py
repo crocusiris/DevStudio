@@ -341,12 +341,8 @@ class MemoryService:
         # Supersede conflicting memory if configured
         if replace_conflict and cand.get("conflict_memory_id"):
             old_id = cand["conflict_memory_id"]
-            self.db.execute(
-                "UPDATE memories SET status = 'superseded', superseded_by = ?, updated_at = ? WHERE id = ?",
-                (mem_id, now, old_id),
-            )
-            self._deactivate_memory_in_rag(old_id)
-            self._audit(old_id, "superseded", actor=reviewer, details={"superseded_by": mem_id})
+            if self._deactivate_memory(old_id, "superseded", now, superseded_by=mem_id):
+                self._audit(old_id, "superseded", actor=reviewer, details={"superseded_by": mem_id})
 
         self.db.execute(
             "UPDATE memory_candidates SET status = 'confirmed', reviewed_at = ?, reviewed_by = ? WHERE id = ?",
@@ -375,15 +371,36 @@ class MemoryService:
         )
         return res.get("document_id")
 
-    def _deactivate_memory_in_rag(self, mem_id: str) -> None:
-        row = self.db.fetchone("SELECT rag_document_id FROM memories WHERE id = ?", (mem_id,))
-        if not row or not row.get("rag_document_id"):
-            return
-        doc_id = row["rag_document_id"]
-        now = utc_now_iso()
-        with self.db.transaction() as conn:
-            conn.execute("UPDATE rag_documents SET is_current = 0, valid_to = ? WHERE id = ?", (now, doc_id))
-            conn.execute("UPDATE rag_chunks SET is_current = 0 WHERE document_id = ?", (doc_id,))
+    def _deactivate_memory(
+        self, mem_id: str, status: str, now: str, *, superseded_by: str | None = None,
+    ) -> bool:
+        # Publish the lifecycle change and SQLite visibility together. Never
+        # hold SQLite's write lock during a network call to the vector mirror.
+        with self.db.transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT status, rag_document_id, review_due_at FROM memories WHERE id = ?", (mem_id,)
+            ).fetchone()
+            if not row or (status != "deleted" and row["status"] != "active"):
+                return False
+            if status == "expired" and (not row["review_due_at"] or row["review_due_at"] > now):
+                return False
+            conn.execute(
+                """UPDATE memories SET status = ?, updated_at = ?,
+                   expired_at = CASE WHEN ? = 'expired' THEN ? ELSE expired_at END,
+                   superseded_by = COALESCE(?, superseded_by) WHERE id = ?""",
+                (status, now, status, now, superseded_by, mem_id),
+            )
+            doc_id = row["rag_document_id"]
+            if doc_id:
+                conn.execute(
+                    "UPDATE rag_documents SET is_current = 0, valid_to = ? WHERE id = ? AND is_current = 1",
+                    (now, doc_id),
+                )
+                conn.execute("UPDATE rag_chunks SET is_current = 0 WHERE document_id = ?", (doc_id,))
+
+        if doc_id and self.rag is not None:
+            self.rag.deactivate_mirror_documents([doc_id])
+        return True
 
     # ---------- 90-Day Decay / Expiry, Refresh, Update, Delete ----------
     def run_expiry_sweep(self, as_of: str | None = None, actor: str = "lifecycle_scheduler") -> dict[str, Any]:
@@ -403,11 +420,8 @@ class MemoryService:
         expired_ids: list[str] = []
         for r in rows:
             mid = r["id"]
-            self.db.execute(
-                "UPDATE memories SET status = 'expired', expired_at = ?, updated_at = ? WHERE id = ?",
-                (cutoff, cutoff, mid),
-            )
-            self._deactivate_memory_in_rag(mid)
+            if not self._deactivate_memory(mid, "expired", cutoff):
+                continue
             self._audit(mid, "expired", actor=actor, details={"review_due_at": r["review_due_at"], "expired_at": cutoff})
             expired_ids.append(mid)
         return {"cutoff": cutoff, "expired_count": len(expired_ids), "expired_ids": expired_ids}
@@ -454,6 +468,8 @@ class MemoryService:
         mem = self.get_memory(memory_id)
         if not mem:
             raise ValueError(f"Memory '{memory_id}' not found")
+        if mem["status"] == "deleted":
+            raise ValueError("Cannot update a deleted memory")
         new_content = (content if content is not None else mem["content"]).strip()
         new_category = category or mem["category"]
         lifecycle = "permanent" if new_category in STABLE_CATEGORIES else "review_90d"
@@ -488,12 +504,7 @@ class MemoryService:
         mem = self.get_memory(memory_id)
         if not mem:
             raise ValueError(f"Memory '{memory_id}' not found")
-        now = utc_now_iso()
-        self.db.execute(
-            "UPDATE memories SET status = 'deleted', updated_at = ? WHERE id = ?",
-            (now, memory_id),
-        )
-        self._deactivate_memory_in_rag(memory_id)
+        self._deactivate_memory(memory_id, "deleted", utc_now_iso())
         self._audit(memory_id, "deleted", actor=actor, details={})
         return self.get_memory(memory_id) or {}
 
