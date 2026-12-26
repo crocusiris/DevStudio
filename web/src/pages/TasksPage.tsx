@@ -130,7 +130,10 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
     setBusy(true);
     setError(null);
     try {
-      setSelected(await api.decideApproval(selected.id, { decision, reviewer, comment }));
+      setSelected(await api.decideApproval(selected.id, {
+        approval_id: selected.approvals?.find(a => a.status === "pending")?.id,
+        decision, reviewer, comment,
+      }));
       setComment("");
       await loadTasks();
       onRefreshStatus();

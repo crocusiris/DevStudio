@@ -66,7 +66,7 @@ export const api = {
     return request<TaskRecord[]>(`/api/tasks${qs ? `?${qs}` : ""}`);
   },
   getTask: (id: string) => request<TaskRecord>(`/api/tasks/${id}`),
-  decideApproval: (taskId: string, body: { decision: "approved" | "rejected"; reviewer: string; comment: string }) =>
+  decideApproval: (taskId: string, body: { approval_id?: string; decision: "approved" | "rejected"; reviewer: string; comment: string }) =>
     request<TaskRecord>(`/api/tasks/${taskId}/approval`, { method: "POST", body: JSON.stringify(body) }),
   retryTask: (taskId: string, body: { node_name?: string; actor?: string }) =>
     request<TaskRecord>(`/api/tasks/${taskId}/retry`, { method: "POST", body: JSON.stringify(body) }),

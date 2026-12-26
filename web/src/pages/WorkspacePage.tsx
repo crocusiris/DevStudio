@@ -204,7 +204,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     setBusy(true);
     setError(null);
     try {
-      setTask(await api.decideApproval(task.id, { decision, reviewer, comment }));
+      setTask(await api.decideApproval(task.id, {
+        approval_id: task.approvals?.find(a => a.status === "pending")?.id,
+        decision, reviewer, comment,
+      }));
       setComment("");
       setNotice(decision === "approved" ? "审批通过，任务已恢复执行" : "已拒绝并终止当前任务");
       onRefreshStatus();

@@ -146,21 +146,24 @@ class HarnessRuntime:
         approval_id = new_id("apr")
         now = utc_now_iso()
         self.save_checkpoint(task_id, node_name=node_name, state=state, next_nodes=next_nodes)
-        self.db.execute(
-            """
-            INSERT INTO harness_approvals
-                (id, task_id, node_name, status, reason, requested_payload_json, created_at)
-            VALUES (?, ?, ?, 'pending', ?, ?, ?)
-            """,
-            (approval_id, task_id, node_name, reason, to_json(requested_payload or {}), now),
-        )
-        self.update_state(task_id, state=state, status="waiting_approval", pending_node=node_name)
-        self.events.append(
-            task_id,
-            "approval_requested",
-            node_name=node_name,
-            payload={"approval_id": approval_id, "reason": reason},
-        )
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO harness_approvals
+                    (id, task_id, node_name, status, reason, requested_payload_json, created_at)
+                VALUES (?, ?, ?, 'pending', ?, ?, ?)
+                """,
+                (approval_id, task_id, node_name, reason, to_json(requested_payload or {}), now),
+            )
+            conn.execute(
+                """UPDATE harness_tasks SET status = 'waiting_approval', pending_node = ?,
+                   error = NULL, updated_at = ? WHERE id = ?""",
+                (node_name, now, task_id),
+            )
+            self.events.append_in_transaction(
+                conn, task_id, "approval_requested", node_name=node_name,
+                payload={"approval_id": approval_id, "reason": reason},
+            )
         return {
             "id": approval_id,
             "task_id": task_id,
@@ -177,56 +180,54 @@ class HarnessRuntime:
         decision: str,
         reviewer: str = "tech-lead",
         comment: str = "",
+        approval_id: str | None = None,
     ) -> dict[str, Any]:
-        pending = self.db.fetchone(
-            "SELECT * FROM harness_approvals WHERE task_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1",
-            (task_id,),
-        )
-        if not pending:
-            raise ValueError(f"No pending approval found for task '{task_id}'")
-        now = utc_now_iso()
-        self.db.execute(
-            """
-            UPDATE harness_approvals
-            SET status = ?, reviewer = ?, comment = ?, decided_at = ?
-            WHERE id = ?
-            """,
-            (decision, reviewer, comment, now, pending["id"]),
-        )
-        event_type = "approval_granted" if decision == "approved" else "approval_rejected"
-        self.events.append(
-            task_id,
-            event_type,
-            node_name=pending["node_name"],
-            actor=reviewer,
-            payload={"approval_id": pending["id"], "comment": comment},
-        )
-        if decision == "rejected":
-            task = self.get_task(task_id)
-            state = task["state"] if task else {}
-            state["approval_status"] = "rejected"
-            state["approval_comment"] = comment
-            self.update_state(task_id, state=state, status="rejected", pending_node=None)
-            self.events.append(
-                task_id,
-                "task_rejected",
-                node_name=pending["node_name"],
-                actor=reviewer,
-                payload={"comment": comment},
+        if decision not in {"approved", "rejected"}:
+            raise ValueError("Invalid approval decision")
+        # Serialize the claim across worker processes. Both audit events and
+        # the state transition must commit before the winner resumes the graph.
+        with self.db.transaction(immediate=True) as conn:
+            pending = conn.execute(
+                """
+                SELECT a.id, a.node_name, t.state_json
+                FROM harness_approvals a JOIN harness_tasks t ON t.id = a.task_id
+                WHERE a.task_id = ? AND a.status = 'pending'
+                    AND t.status = 'waiting_approval' AND t.pending_node = a.node_name
+                ORDER BY a.created_at DESC LIMIT 1
+                """,
+                (task_id,),
+            ).fetchone()
+            if not pending or (approval_id is not None and pending["id"] != approval_id):
+                raise ValueError(f"No pending approval found for task '{task_id}'")
+            now = utc_now_iso()
+            claimed = conn.execute(
+                """
+                UPDATE harness_approvals SET status = ?, reviewer = ?, comment = ?, decided_at = ?
+                WHERE id = ? AND status = 'pending'
+                """,
+                (decision, reviewer, comment, now, pending["id"]),
             )
-        else:
-            task = self.get_task(task_id)
-            state = task["state"] if task else {}
-            state["approval_status"] = "approved"
-            state["approval_reviewer"] = reviewer
-            state["approval_comment"] = comment
-            self.update_state(task_id, state=state, status="running", pending_node=None)
-            self.events.append(
-                task_id,
-                "task_resumed",
-                node_name=pending["node_name"],
-                actor=reviewer,
-                payload={"from_checkpoint": pending["node_name"]},
+            if claimed.rowcount != 1:
+                raise ValueError(f"No pending approval found for task '{task_id}'")
+            approved = decision == "approved"
+            state = from_json(pending["state_json"], {})
+            state.update(approval_status=decision, approval_comment=comment, approval_reviewer=reviewer)
+            conn.execute(
+                """
+                UPDATE harness_tasks SET state_json = ?, status = ?, pending_node = NULL,
+                    error = NULL, updated_at = ?, completed_at = ? WHERE id = ?
+                """,
+                (to_json(state), "running" if approved else "rejected", now, None if approved else now, task_id),
+            )
+            self.events.append_in_transaction(
+                conn, task_id, "approval_granted" if approved else "approval_rejected",
+                node_name=pending["node_name"], actor=reviewer,
+                payload={"approval_id": pending["id"], "comment": comment},
+            )
+            self.events.append_in_transaction(
+                conn, task_id, "task_resumed" if approved else "task_rejected",
+                node_name=pending["node_name"], actor=reviewer,
+                payload={"from_checkpoint": pending["node_name"]} if approved else {"comment": comment},
             )
         return {
             "approval_id": pending["id"],

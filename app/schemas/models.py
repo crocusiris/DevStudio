@@ -53,6 +53,7 @@ class TaskStartRequest(BaseModel):
 
 
 class ApprovalDecisionRequest(BaseModel):
+    approval_id: str | None = None
     decision: Literal["approved", "rejected"]
     reviewer: str = "tech-lead"
     comment: str = ""

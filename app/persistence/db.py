@@ -80,7 +80,6 @@ CREATE TABLE IF NOT EXISTS harness_events (
     created_at TEXT NOT NULL,
     FOREIGN KEY(task_id) REFERENCES harness_tasks(id) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_harness_events_task_seq ON harness_events(task_id, seq);
 
 CREATE TABLE IF NOT EXISTS harness_artifacts (
     id TEXT PRIMARY KEY,
@@ -444,15 +443,43 @@ class Database:
             conn = self._connect()
             try:
                 conn.executescript(SCHEMA_SQL)
+                conn.execute("BEGIN IMMEDIATE")
+                self._ensure_event_sequences(conn)
                 conn.commit()
             finally:
                 conn.close()
 
+    @staticmethod
+    def _ensure_event_sequences(conn: sqlite3.Connection) -> None:
+        index = "CREATE UNIQUE INDEX IF NOT EXISTS uq_harness_event_seq ON harness_events(task_id, seq)"
+        try:
+            conn.execute(index)
+        except sqlite3.IntegrityError:
+            # Earlier concurrent writers could reuse a sequence. Preserve every
+            # event, using insertion order to break ties only on affected tasks.
+            conn.execute(
+                """
+                WITH numbered AS (
+                    SELECT id, ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY seq, rowid) AS new_seq
+                    FROM harness_events
+                    WHERE task_id IN (
+                        SELECT task_id FROM harness_events GROUP BY task_id, seq HAVING COUNT(*) > 1
+                    )
+                )
+                UPDATE harness_events SET seq = (SELECT new_seq FROM numbered WHERE id = harness_events.id)
+                WHERE id IN (SELECT id FROM numbered)
+                """
+            )
+            conn.execute(index)
+        conn.execute("DROP INDEX IF EXISTS idx_harness_events_task_seq")
+
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
         with self._lock:
             conn = self._connect()
             try:
+                if immediate:
+                    conn.execute("BEGIN IMMEDIATE")
                 yield conn
                 conn.commit()
             except Exception:

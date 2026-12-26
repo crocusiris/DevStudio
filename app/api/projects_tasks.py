@@ -143,10 +143,17 @@ def decide_task_approval(task_id: str, req: ApprovalDecisionRequest) -> dict[str
     task = c.harness.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    # Pin legacy requests to the approval observed at entry, even if another
+    # worker advances a multi-step workflow before we acquire the write lock.
+    pending = next((a for a in task["approvals"] if a["status"] == "pending"), None)
+    if not pending:
+        raise HTTPException(status_code=400, detail=f"No pending approval found for task '{task_id}'")
+    approval_id = req.approval_id if req.approval_id is not None else pending["id"]
     try:
         if task["workflow_type"] == "custom_workflow":
             run = c.workflows.resume_workflow_run(
                 task_id=task_id,
+                approval_id=approval_id,
                 decision=req.decision,
                 reviewer=req.reviewer,
                 comment=req.comment,
@@ -154,6 +161,7 @@ def decide_task_approval(task_id: str, req: ApprovalDecisionRequest) -> dict[str
             return run.get("task") or c.harness.get_task(task_id) or {}
         return c.orchestrator.resume_after_approval(
             task_id=task_id,
+            approval_id=approval_id,
             decision=req.decision,
             reviewer=req.reviewer,
             comment=req.comment,

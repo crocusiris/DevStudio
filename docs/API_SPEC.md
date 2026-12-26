@@ -37,7 +37,8 @@ Base URL in development: `http://localhost:8000` (Vite proxies `/api` to `http:/
 - `GET /api/tasks?status=&workflow_type=&limit=50` -> `TaskSummary[]`
 - `GET /api/tasks/{task_id}` -> `TaskDetail`
 - `GET /api/tasks/{task_id}/events/stream` -> `text/event-stream` SSE of `harness_events`
-- `POST /api/tasks/{task_id}/approval` `{ decision: "approved" | "rejected", reviewer, comment }` -> `TaskDetail` (auto-resumes multi-agent graph or visual workflow!)
+- `POST /api/tasks/{task_id}/approval` `{ approval_id?, decision: "approved" | "rejected", reviewer, comment }` -> `TaskDetail` (auto-resumes multi-agent graph or visual workflow!)
+  Supply the pending approval ID from the displayed task to reject stale actions. A decision can be accepted only once. Stale or duplicate decisions return HTTP 400.
 - `POST /api/tasks/{task_id}/retry` `{ node_name?, actor }` -> `TaskDetail`
 - `GET /api/approvals?status=pending` -> `Approval[]`
 - `POST /api/coach/chat` `{ project_id?, repo_path?, question, collection?, actor?, history? }` -> `{ question, answer, citations, active_memories_used, follow_up_questions, llm_trace_id }`

@@ -374,8 +374,13 @@ class MultiAgentOrchestrator:
         }
         return self._run_graph(ctx.task_id, init_state, start_from="planner")
 
-    def resume_after_approval(self, task_id: str, decision: str, reviewer: str = "tech-lead", comment: str = "") -> dict[str, Any]:
-        self.harness.decide_approval(task_id=task_id, decision=decision, reviewer=reviewer, comment=comment)
+    def resume_after_approval(
+        self, task_id: str, decision: str, reviewer: str = "tech-lead", comment: str = "",
+        approval_id: str | None = None,
+    ) -> dict[str, Any]:
+        self.harness.decide_approval(
+            task_id=task_id, decision=decision, reviewer=reviewer, comment=comment, approval_id=approval_id,
+        )
         task = self.harness.get_task(task_id)
         if not task:
             raise ValueError(f"Task '{task_id}' not found")

@@ -229,7 +229,13 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
 
   const loadLatestRun = async (id: string) => {
     const runs = await api.listWorkflowRuns(id);
-    setRun(runs[0] ?? null);
+    const latest = runs[0];
+    if (latest?.status === "waiting_approval") {
+      const task = await api.getTask(latest.task_id);
+      setRun({ ...latest, task, status: task.status });
+    } else {
+      setRun(latest ?? null);
+    }
   };
 
   const openWorkflow = (workflow: WorkflowRecord) => {
@@ -554,7 +560,10 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
     setBusy(true);
     setError(null);
     try {
-      await api.decideApproval(run.task_id, { decision: "approved", reviewer, comment: approvalComment });
+      await api.decideApproval(run.task_id, {
+        approval_id: run.task?.approvals?.find(a => a.status === "pending")?.id,
+        decision: "approved", reviewer, comment: approvalComment,
+      });
       await loadLatestRun(run.workflow_id);
       setApprovalComment("");
       setNotice("审批通过，Workflow 已恢复执行");

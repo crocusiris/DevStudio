@@ -828,7 +828,10 @@ class WorkflowCompilerService:
         }
         return self._run_compiled(run_id, workflow_id, ctx.task_id, compiled, init_state, wf["definition"])
 
-    def resume_workflow_run(self, task_id: str, decision: str, reviewer: str = "tech-lead", comment: str = "") -> dict[str, Any]:
+    def resume_workflow_run(
+        self, task_id: str, decision: str, reviewer: str = "tech-lead", comment: str = "",
+        approval_id: str | None = None,
+    ) -> dict[str, Any]:
         run_row = self.db.fetchone("SELECT * FROM workflow_runs WHERE task_id = ?", (task_id,))
         if not run_row:
             raise ValueError(f"No workflow run found for task '{task_id}'")
@@ -836,7 +839,9 @@ class WorkflowCompilerService:
         if not wf:
             raise ValueError(f"Workflow '{run_row['workflow_id']}' not found")
 
-        self.harness.decide_approval(task_id=task_id, decision=decision, reviewer=reviewer, comment=comment)
+        self.harness.decide_approval(
+            task_id=task_id, decision=decision, reviewer=reviewer, comment=comment, approval_id=approval_id,
+        )
         if decision == "rejected":
             self.db.execute(
                 "UPDATE workflow_runs SET status = 'rejected', completed_at = ? WHERE id = ?",
