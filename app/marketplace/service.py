@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -197,7 +198,7 @@ class MarketplaceService:
         elif pack_type == "rag_pack":
             resources.extend(self._install_rag_pack(manifest, package_dir))
         elif pack_type == "mcp_pack":
-            resources.extend(self._install_mcp_pack(manifest))
+            resources.extend(self._install_mcp_pack(manifest, builtin=source_type == "builtin"))
         elif pack_type == "prompt_pack":
             resources.extend(self._install_prompt_pack(manifest))
         elif pack_type == "workflow_pack":
@@ -475,13 +476,18 @@ class MarketplaceService:
             resources.append({"type": "rag_document", **result})
         return resources
 
-    def _install_mcp_pack(self, manifest: dict) -> list[dict]:
+    def _install_mcp_pack(self, manifest: dict, *, builtin: bool) -> list[dict]:
         mcp = self._get_mcp_service()
         servers = manifest.get("servers") or ([manifest["server"]] if manifest.get("server") else [])
         resources: list[dict] = []
+        settings = get_settings()
+        root = settings.resource_root if builtin else settings.project_root
         for server in servers:
+            command = server.get("command", "")
+            if builtin and command == "python3":
+                command = sys.executable
             args = [
-                str(get_settings().project_root / argument)
+                str(root / argument)
                 if isinstance(argument, str) and argument.startswith("scripts/")
                 else argument
                 for argument in server.get("args", [])
@@ -489,7 +495,7 @@ class MarketplaceService:
             result = mcp.register_server(
                 name=server["name"],
                 transport=server.get("transport", "stdio"),
-                command=server.get("command", ""),
+                command=command,
                 args=args,
                 url=server.get("url", ""),
                 env=server.get("env"),

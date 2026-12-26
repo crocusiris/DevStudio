@@ -26,7 +26,7 @@ class McpService:
         existing = self.db.fetchone("SELECT id FROM mcp_servers WHERE name = ?", ("devstudio-local-mcp",))
         if existing:
             return
-        script_path = str(self.settings.project_root / "scripts" / "mcp_demo_server.py")
+        script_path = str(self.settings.resource_root / "scripts" / "mcp_demo_server.py")
         now = utc_now_iso()
         sid = new_id("mcp")
         self.db.execute(

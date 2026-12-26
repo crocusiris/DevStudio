@@ -30,7 +30,15 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["app*"]
+include = ["app", "app.*"]
+exclude = ["app._bundled*"]
+
+[tool.setuptools.package-data]
+"app.marketplace" = [
+    "builtin_packs/*/plugin.json",
+    "builtin_packs/*/documents/*.md",
+    "builtin_packs/*/skills/*/*.py",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

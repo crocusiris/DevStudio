@@ -43,7 +43,7 @@ def create_app() -> FastAPI:
     app.include_router(workflows_mcp_llm_bench_router)
 
     # Serve built frontend SPA when available
-    dist_dir = get_settings().project_root / "web" / "dist"
+    dist_dir = get_settings().resource_root / "web" / "dist"
     if dist_dir.exists() and (dist_dir / "index.html").exists():
         assets_dir = dist_dir / "assets"
         if assets_dir.exists():

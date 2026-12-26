@@ -28,6 +28,22 @@ DevStudio 是一个面向**软件项目理解与研发治理**的开源多 Agent
 - **RAG 治理与可评测**：知识库支持增量索引、文档版本化、ACL 权限过滤、BM25/向量混合检索、可选 LLM Rerank 和 Chunk Gold Set。
 - **简洁灵动的响应式工作台**：浅色侧栏和白色工作区，主色为蓝色。首页先选项目和任务，再输入并运行；最近任务列在下方。任务页先给出结论和下一步操作，事件记录按需展开。提供 Ctrl / Command + K 快速导航和移动端菜单，并尊重系统的减少动态效果设置。
 
+## 构建和验证安装包
+
+在源码根目录使用 Python 3.11 及以上版本、uv、Node.js 和 npm 执行 `uv build`。构建过程在临时目录使用 `web/package-lock.json` 安装前端依赖并编译页面。生成的 wheel 和 sdist 都包含页面、内置资源包、默认 Gold Set 和 MCP 示例服务。安装这两种发行包时无需 Node.js。
+
+在独立虚拟环境中分别验证两种产物，示例适用于 Linux 和 macOS。
+
+```bash
+set -e
+uv build
+for artifact in dist/*.whl dist/*.tar.gz; do
+    uv run --isolated --no-project --with "$artifact" python -I scripts/check_installed.py
+done
+```
+
+安装后，从要注册的可写项目目录运行 `python -I -m uvicorn app.main:app --host 127.0.0.1`，访问 `http://127.0.0.1:8000/`。首次启动会把当前目录注册为工作区，默认数据库位于 `./data/devstudio.db`，可通过 `DEVSTUDIO_DB_PATH` 指定绝对路径。源码和可编辑安装仍以仓库根目录为工作区，前端开发沿用 `web/` 下的 npm 命令。
+
 ## 接入 Moonshot
 
 在项目根目录的本机 `.env` 中设置 `DEVSTUDIO_LLM_BASE_URL=https://api.moonshot.cn/v1`、`DEVSTUDIO_LLM_DEFAULT_MODEL=kimi-k2.6` 和 `DEVSTUDIO_LLM_API_KEY`。长报告可设置 `DEVSTUDIO_LLM_TIMEOUT_SECONDS=120`。语义向量服务使用独立的 `DEVSTUDIO_EMBEDDING_*` 配置。请勿将密钥写入模板、前端或版本库。

@@ -7,6 +7,10 @@ from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+_PACKAGE_DIR = Path(__file__).resolve().parent
+_BUNDLED = _PACKAGE_DIR / "_bundled"
+
+
 def _env_aliases(name: str) -> AliasChoices:
     return AliasChoices(f"DEVSTUDIO_{name}", f"DEV_AGENT_{name}")
 
@@ -57,7 +61,13 @@ class Settings(BaseSettings):
 
     @property
     def project_root(self) -> Path:
-        return Path(__file__).resolve().parent.parent
+        # An installed app uses its launch directory as the initial workspace.
+        return Path.cwd() if _BUNDLED.is_dir() else _PACKAGE_DIR.parent
+
+    @property
+    def resource_root(self) -> Path:
+        # Only load executable and static resources shipped with the application.
+        return _BUNDLED if _BUNDLED.is_dir() else _PACKAGE_DIR.parent
 
     @property
     def resolved_db_path(self) -> Path:

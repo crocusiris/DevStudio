@@ -875,7 +875,7 @@ class RagService:
         return self.db.execute("DELETE FROM rag_gold_sets WHERE id = ?", (gold_id,))
 
     def load_default_gold_set(self, collection: str = "gold_chunking") -> dict[str, Any]:
-        path = self.settings.project_root / "tests" / "data" / "rag_chunking_gold.json"
+        path = self.settings.resource_root / "tests" / "data" / "rag_chunking_gold.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         ingest_results = []
         for document in data.get("documents", []):
