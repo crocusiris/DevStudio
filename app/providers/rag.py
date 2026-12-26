@@ -230,18 +230,21 @@ class RagService:
         if not self.db.fetchone("SELECT 1 FROM rag_mirror_pending LIMIT 1"):
             return True
         try:
-            # Only one worker may publish versions at a time. Readers can use
-            # SQLite immediately while another worker drains the queue.
-            with FileLock(f"{self.db.db_path}.mirror.lock", timeout=0):
-                docs = self.db.fetchall("""
-                    SELECT d.* FROM rag_mirror_pending p JOIN rag_documents d ON d.id = p.document_id
-                    ORDER BY p.rowid
-                """)
-                for doc in docs:
-                    self._publish_document(doc)
-                    self.db.execute("DELETE FROM rag_mirror_pending WHERE document_id = ?", (doc["id"],))
-            self._mirror_failed = False
-            return not self.db.fetchone("SELECT 1 FROM rag_mirror_pending LIMIT 1")
+            deadline = time.monotonic() + 30
+            with FileLock(f"{self.db.db_path}.mirror.lock", timeout=30):
+                while True:
+                    docs = self.db.fetchall("""
+                        SELECT d.* FROM rag_mirror_pending p JOIN rag_documents d ON d.id = p.document_id
+                        ORDER BY p.rowid
+                    """)
+                    if not docs:
+                        self._mirror_failed = False
+                        return True
+                    if time.monotonic() >= deadline:
+                        return False
+                    for doc in docs:
+                        self._publish_document(doc)
+                        self.db.execute("DELETE FROM rag_mirror_pending WHERE document_id = ?", (doc["id"],))
         except Timeout:
             return False
         except Exception:
@@ -278,7 +281,10 @@ class RagService:
     ) -> dict[str, Any]:
         result = self._store_document(collection, source_path, content, doc_type, allowed_principals, metadata, on_indexed)
         if self.settings.pgvector_dsn or self.pgvector_store is not None:
-            result["mirror_pending"] = not self._sync_pending()
+            self._sync_pending()
+            result["mirror_pending"] = self.db.fetchone(
+                "SELECT 1 FROM rag_mirror_pending WHERE document_id = ?", (result["document_id"],)
+            ) is not None
         return result
 
     def _store_document(

@@ -36,6 +36,28 @@ test("ten pages open from the sidebar", async ({ page, browserName }) => {
   }
 });
 
+test("workflow mapping controls have accessible names", async ({ page, browserName }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "工作流画布" }).click();
+  await page.getByRole("button", { name: "新建 Workflow" }).click();
+  await expect(page.getByRole("textbox", { name: "输入映射键 diff_text", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "输入映射值 diff_text", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "+ 添加", exact: true }).last().click();
+  await expect(page.getByRole("textbox", { name: "输出映射键 output_1", exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "输出映射值 output_1", exact: true })).toBeVisible();
+  if (browserName === "chromium") {
+    await page.addScriptTag({ path: "node_modules/axe-core/axe.min.js" });
+    const issues = await page.evaluate(async () => {
+      const { axe } = window as Window & { axe: typeof import("axe-core") };
+      const report = await axe.run({
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+      });
+      return report.violations.map(({ id, nodes }) => ({ id, targets: nodes.map((node) => node.target) }));
+    });
+    expect(issues).toEqual([]);
+  }
+});
+
 test("local project registration keeps its confirmation visible", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "注册本地项目" }).click();

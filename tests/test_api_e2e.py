@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.container import reset_container
+from app.api.container import get_container, reset_container
 from app.config import reset_settings_cache
 from app.main import create_app
 from app.persistence.db import init_db
@@ -239,3 +239,23 @@ def test_batch_acl_inheritance_explicit_overrides_and_empty_lists(
     assert client.post("/api/rag/ingest", json=batch).json()["ingested"] == 2
     check("team-a", {"public.md"})
     reset_settings_cache()
+
+
+def test_ingest_response_does_not_use_unrelated_pending_documents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _make_client(tmp_path)
+    rag = get_container().rag
+    original = rag.ingest_document
+
+    def synchronized(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result["mirror_pending"] = False
+        return result
+
+    monkeypatch.setattr(rag, "ingest_document", synchronized)
+    monkeypatch.setattr(rag, "mirror_status", lambda: {"pgvector_pending": 1})
+    response = client.post("/api/rag/ingest", json={
+        "collection": "mirror-response",
+        "documents": [{"source_path": "current.md", "content": "current document is synchronized"}],
+    })
+    assert response.status_code == 200
+    assert response.json()["mirror_pending"] is False

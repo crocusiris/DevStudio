@@ -4,6 +4,7 @@ import hashlib
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from filelock import FileLock, Timeout
@@ -13,6 +14,56 @@ from app.harness.context import TaskContext
 from app.harness.events import EventStore
 from app.harness.policy import PolicyEngine
 from app.persistence.db import Database, from_json, get_db, new_id, to_json, utc_now_iso
+
+
+class _ExecutionLock:
+    def __init__(self, db_path: Path, task_id: str) -> None:
+        key = hashlib.sha256(task_id.encode()).hexdigest()[:32]
+        self._guard = FileLock(f"{db_path}.execution.lock", timeout=30)
+        self._lock = FileLock(f"{db_path}.{key}.lock", timeout=0)
+
+    @property
+    def lock_file(self) -> str:
+        return self._lock.lock_file
+
+    def acquire(self) -> None:
+        self._guard.acquire()
+        try:
+            self._lock.acquire()
+        except Exception:
+            self._guard.release()
+            raise
+        self._guard.release()
+
+    def release(self) -> None:
+        self._guard.acquire()
+        try:
+            self._lock.release()
+            Path(self.lock_file).unlink(missing_ok=True)
+        finally:
+            self._guard.release()
+
+    def __enter__(self) -> _ExecutionLock:
+        self.acquire()
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        self.release()
+
+    @staticmethod
+    def cleanup_idle(db_path: Path) -> None:
+        with FileLock(f"{db_path}.execution.lock", timeout=30):
+            for path in db_path.parent.glob(f"{db_path.name}.*.lock"):
+                suffix = path.name[len(db_path.name) + 1:-len(".lock")]
+                if len(suffix) != 32 or any(char not in "0123456789abcdef" for char in suffix):
+                    continue
+                lock = FileLock(str(path), timeout=0)
+                try:
+                    lock.acquire()
+                except Timeout:
+                    continue
+                lock.release()
+                path.unlink(missing_ok=True)
 
 
 class HarnessRuntime:
@@ -31,9 +82,8 @@ class HarnessRuntime:
         self.artifacts = ArtifactStore(self.db)
         self.policy = PolicyEngine()
 
-    def _execution_lock(self, task_id: str) -> FileLock:
-        key = hashlib.sha256(task_id.encode()).hexdigest()[:32]
-        return FileLock(f"{self.db.db_path.resolve()}.{key}.lock", timeout=0)
+    def _execution_lock(self, task_id: str) -> _ExecutionLock:
+        return _ExecutionLock(self.db.db_path.resolve(), task_id)
 
     @contextmanager
     def execution(self, task_id: str | None = None) -> Iterator[str]:
@@ -58,6 +108,7 @@ class HarnessRuntime:
                     self._recover_task(row["id"])
             except Timeout:
                 continue
+        _ExecutionLock.cleanup_idle(self.db.db_path.resolve())
 
     def _recover_task(self, task_id: str) -> None:
         with self.db.transaction(immediate=True) as conn:
@@ -179,13 +230,14 @@ class HarnessRuntime:
                 (to_json(state), now, task_id),
             )
 
-    def save_checkpoint(
+    def _save_checkpoint_in_transaction(
         self,
+        conn: sqlite3.Connection,
         task_id: str,
         node_name: str,
         state: dict[str, Any],
-        next_nodes: list[str] | None = None,
-        extra: dict[str, Any] | None = None,
+        next_nodes: list[str] | None,
+        extra: dict[str, Any] | None,
     ) -> dict[str, Any]:
         checkpoint = {
             "node_name": node_name,
@@ -194,17 +246,41 @@ class HarnessRuntime:
             "extra": extra or {},
             "saved_at": utc_now_iso(),
         }
-        self.db.execute(
+        conn.execute(
             "UPDATE harness_tasks SET checkpoint_json = ?, state_json = ?, updated_at = ? WHERE id = ?",
             (to_json(checkpoint), to_json(state), utc_now_iso(), task_id),
         )
-        self.events.append(
+        self.events.append_in_transaction(
+            conn,
             task_id,
             "checkpoint_saved",
             node_name=node_name,
             payload={"next_nodes": next_nodes or []},
         )
         return checkpoint
+
+    def save_checkpoint(
+        self,
+        task_id: str,
+        node_name: str,
+        state: dict[str, Any],
+        next_nodes: list[str] | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        with self.db.transaction(immediate=True) as conn:
+            return self._save_checkpoint_in_transaction(conn, task_id, node_name, state, next_nodes, extra)
+
+    def record_node_completion(
+        self,
+        task_id: str,
+        node_name: str,
+        state: dict[str, Any],
+        payload: dict[str, Any],
+        next_nodes: list[str] | None = None,
+    ) -> dict[str, Any]:
+        with self.db.transaction(immediate=True) as conn:
+            self.events.append_in_transaction(conn, task_id, "node_completed", node_name=node_name, payload=payload)
+            return self._save_checkpoint_in_transaction(conn, task_id, node_name, state, next_nodes, None)
 
     def request_approval(
         self,

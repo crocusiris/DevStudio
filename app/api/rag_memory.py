@@ -41,7 +41,7 @@ def ingest_rag(req: RagIngestRequest) -> dict[str, Any]:
                 directory_path=req.directory_path,
                 allowed_principals=req.allowed_principals,
             )
-            return {**dir_res, "mirror_pending": bool(c.rag.mirror_status()["pgvector_pending"])}
+            return {**dir_res, "mirror_pending": any(bool(item.get("mirror_pending")) for item in dir_res["results"])}
         except FileNotFoundError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -65,7 +65,7 @@ def ingest_rag(req: RagIngestRequest) -> dict[str, Any]:
             ingested += 1
     return {
         "collection": req.collection, "ingested": ingested, "skipped": skipped, "results": results,
-        "mirror_pending": bool(c.rag.mirror_status()["pgvector_pending"]),
+        "mirror_pending": any(bool(item.get("mirror_pending")) for item in results),
     }
 
 

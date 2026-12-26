@@ -3,11 +3,14 @@ from __future__ import annotations
 import json
 import math
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 import tiktoken
+from filelock import FileLock
 
 from app.config import reset_settings_cache
 from app.persistence.db import Database
@@ -446,3 +449,40 @@ def test_collection_listing_and_delete_cascade(db: Database) -> None:
     assert service.list_documents("alpha") == []
     assert db.fetchall("SELECT * FROM rag_chunks WHERE collection = 'alpha'") == []
     assert {item["collection"] for item in service.list_collections()} == {"beta"}
+
+
+def test_mirror_sync_waits_for_other_worker_before_selecting_backend(db: Database) -> None:
+    class Store:
+        def __init__(self) -> None:
+            self.documents = {}
+
+        def upsert_chunks(self, _collection, document_id, _source_path, chunks):
+            self.documents[document_id] = chunks
+            return len(chunks)
+
+    service = RagService(db)
+    service.settings = service.settings.model_copy(update={"pgvector_dsn": "configured"})
+    store = Store()
+    service.pgvector_store = store
+    document = service._store_document("mirror-lock", "document.md", "synchronous mirror content", None, None, None, None)
+    mirror_lock = FileLock(f"{db.db_path}.mirror.lock")
+    mirror_lock.acquire()
+    result = []
+    worker = threading.Thread(target=lambda: result.append(service._sync_pending()))
+    worker.start()
+    try:
+        time.sleep(0.1)
+        assert worker.is_alive()
+    finally:
+        mirror_lock.release()
+    worker.join(timeout=2)
+    assert result == [True]
+    assert store.documents[document["document_id"]]
+    assert db.fetchone("SELECT 1 FROM rag_mirror_pending") is None
+
+    service._store_document("mirror-lock", "other.md", "unrelated pending document", None, None, None, None)
+    db.execute("DELETE FROM rag_mirror_pending WHERE document_id = ?", (document["document_id"],))
+    service._sync_pending = lambda: False
+    skipped = service.ingest_document("mirror-lock", "document.md", "synchronous mirror content")
+    assert skipped["status"] == "skipped"
+    assert skipped["mirror_pending"] is False

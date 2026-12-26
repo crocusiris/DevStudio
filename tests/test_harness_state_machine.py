@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -349,7 +350,10 @@ def test_worker_restart_recovers_only_unowned_tasks(client: TestClient, tmp_path
         from app.harness.runtime import HarnessRuntime
 
         other = HarnessRuntime(Database(harness.db.db_path))
+        stale_lock = Path(other._execution_lock("legacy-completed-task").lock_file)
+        stale_lock.touch()
         other.recover_interrupted()
+        assert not stale_lock.exists()
         assert harness.get_task(tid)["status"] == "running"
 
     other.recover_interrupted()
@@ -360,6 +364,7 @@ def test_worker_restart_recovers_only_unowned_tasks(client: TestClient, tmp_path
     retried = client.post(f"/api/tasks/{tid}/retry", json={}).raise_for_status().json()
     assert retried["status"] == "completed" and len(retried["artifacts"]) == 1
     assert retried["state"]["input_payload"]["learning_goal"] == "recovery"
+    assert not Path(other._execution_lock(tid).lock_file).exists()
 
 
 def test_failed_final_commit_leaves_no_partial_report(client: TestClient, tmp_path: Path) -> None:
@@ -375,3 +380,17 @@ def test_failed_final_commit_leaves_no_partial_report(client: TestClient, tmp_pa
     db.execute("DROP TRIGGER fail_completion")
     retried = client.post(f"/api/tasks/{failed['id']}/retry", json={}).json()
     assert retried["status"] == "completed" and len(retried["artifacts"]) == 1
+
+
+def test_node_completion_event_and_checkpoint_are_atomic(client: TestClient, tmp_path: Path) -> None:
+    harness = get_container().harness
+    task, _ = harness.create_task("onboarding", "Atomic checkpoint", repo_path=str(tmp_path))
+    before = harness.get_task(task["id"])
+    harness.db.execute(
+        """CREATE TRIGGER fail_node_checkpoint BEFORE INSERT ON harness_events
+           WHEN NEW.event_type = 'checkpoint_saved'
+           BEGIN SELECT RAISE(ABORT, 'checkpoint unavailable'); END"""
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        harness.record_node_completion(task["id"], "planner", {"completed_nodes": ["planner"]}, {"steps": []})
+    assert harness.get_task(task["id"]) == before

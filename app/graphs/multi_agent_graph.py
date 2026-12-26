@@ -88,14 +88,14 @@ class MultiAgentOrchestrator:
                 task_id=tid,
             )
             completed = list(state.get("completed_nodes", [])) + ["planner"]
-            self.harness.events.append(
-                tid,
-                "node_completed",
-                node_name="planner",
-                payload={"steps": plan["steps"], "trace_id": plan["llm_trace_id"]},
-            )
             new_state = {**state, "plan": plan, "completed_nodes": completed}
-            self.harness.save_checkpoint(tid, "planner", new_state, next_nodes=["analyzer"])
+            self.harness.record_node_completion(
+                tid,
+                "planner",
+                new_state,
+                {"steps": plan["steps"], "trace_id": plan["llm_trace_id"]},
+                next_nodes=["analyzer"],
+            )
             return new_state
 
         def node_analyzer(state: MultiAgentState) -> MultiAgentState:
@@ -109,18 +109,17 @@ class MultiAgentOrchestrator:
                 task_id=tid,
             )
             completed = list(state.get("completed_nodes", [])) + ["analyzer"]
-            self.harness.events.append(
+            new_state = {**state, "analysis": analysis, "completed_nodes": completed}
+            self.harness.record_node_completion(
                 tid,
-                "node_completed",
-                node_name="analyzer",
-                payload={
+                "analyzer",
+                new_state,
+                {
                     "total_files": analysis["summary"]["total_files"],
                     "findings": len(analysis["findings"]),
                     "risk_score": analysis["summary"]["risk_score"],
                 },
             )
-            new_state = {**state, "analysis": analysis, "completed_nodes": completed}
-            self.harness.save_checkpoint(tid, "analyzer", new_state)
             return new_state
 
         def node_reviewer(state: MultiAgentState) -> MultiAgentState:
@@ -135,19 +134,18 @@ class MultiAgentOrchestrator:
                 task_id=tid,
             )
             completed = list(state.get("completed_nodes", [])) + ["reviewer"]
-            self.harness.events.append(
+            new_state = {**state, "review": review, "completed_nodes": completed}
+            self.harness.record_node_completion(
                 tid,
-                "node_completed",
-                node_name="reviewer",
-                payload={
+                "reviewer",
+                new_state,
+                {
                     "verdict": review["verdict"],
                     "risk_score": review["risk_score"],
                     "findings": len(review["findings"]),
                     "test_gaps": len(review["test_gaps"]),
                 },
             )
-            new_state = {**state, "review": review, "completed_nodes": completed}
-            self.harness.save_checkpoint(tid, "reviewer", new_state)
             return new_state
 
         def node_rag_agent(state: MultiAgentState) -> MultiAgentState:
@@ -172,14 +170,13 @@ class MultiAgentOrchestrator:
                 task_id=tid,
             )
             completed = list(state.get("completed_nodes", [])) + ["rag_agent"]
-            self.harness.events.append(
-                tid,
-                "node_completed",
-                node_name="rag_agent",
-                payload={"hits": len(rag_res["hits"]), "memories": len(rag_res["memories"])},
-            )
             new_state = {**state, "rag_result": rag_res, "completed_nodes": completed}
-            self.harness.save_checkpoint(tid, "rag_agent", new_state)
+            self.harness.record_node_completion(
+                tid,
+                "rag_agent",
+                new_state,
+                {"hits": len(rag_res["hits"]), "memories": len(rag_res["memories"])},
+            )
             return new_state
 
         def node_onboarding(state: MultiAgentState) -> MultiAgentState:
@@ -194,14 +191,13 @@ class MultiAgentOrchestrator:
                 task_id=tid,
             )
             completed = list(state.get("completed_nodes", [])) + ["onboarding"]
-            self.harness.events.append(
-                tid,
-                "node_completed",
-                node_name="onboarding",
-                payload={"handbook_modules": len(kit["module_handbook"]), "phases": len(kit["learning_plan"])},
-            )
             new_state = {**state, "onboarding": kit, "completed_nodes": completed}
-            self.harness.save_checkpoint(tid, "onboarding", new_state)
+            self.harness.record_node_completion(
+                tid,
+                "onboarding",
+                new_state,
+                {"handbook_modules": len(kit["module_handbook"]), "phases": len(kit["learning_plan"])},
+            )
             return new_state
 
         def node_supervisor(state: MultiAgentState) -> MultiAgentState:
@@ -222,14 +218,13 @@ class MultiAgentOrchestrator:
                 node_name="supervisor",
                 payload=sup["policy_decision"],
             )
-            self.harness.events.append(
-                tid,
-                "node_completed",
-                node_name="supervisor",
-                payload={"risk_score": sup["risk_score"], "requires_approval": sup["requires_approval"]},
-            )
             new_state = {**state, "supervision": sup, "completed_nodes": completed}
-            self.harness.save_checkpoint(tid, "supervisor", new_state)
+            self.harness.record_node_completion(
+                tid,
+                "supervisor",
+                new_state,
+                {"risk_score": sup["risk_score"], "requires_approval": sup["requires_approval"]},
+            )
             return new_state
 
         def node_approval_gate(state: MultiAgentState) -> MultiAgentState:
