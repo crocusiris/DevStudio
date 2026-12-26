@@ -138,12 +138,12 @@ export const LlmPage: React.FC = () => {
           <form onSubmit={handleSaveConfig} className="space-y-3 border-t border-zinc-100 pt-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-zinc-600 mb-1">Primary Model</label>
-                <input value={primaryModel} onChange={(e) => setPrimaryModel(e.target.value)} className="input-field font-mono text-xs" />
+                <label htmlFor="primary-model" className="block text-xs text-zinc-600 mb-1">Primary Model</label>
+                <input id="primary-model" value={primaryModel} onChange={(e) => setPrimaryModel(e.target.value)} className="input-field font-mono text-xs" />
               </div>
               <div>
-                <label className="block text-xs text-zinc-600 mb-1">Fallback Chain（逗号分隔）</label>
-                <input value={fallbacks} onChange={(e) => setFallbacks(e.target.value)} className="input-field font-mono text-xs" />
+                <label htmlFor="fallback-models" className="block text-xs text-zinc-600 mb-1">Fallback Chain（逗号分隔）</label>
+                <input id="fallback-models" value={fallbacks} onChange={(e) => setFallbacks(e.target.value)} className="input-field font-mono text-xs" />
               </div>
             </div>
 
@@ -161,7 +161,7 @@ export const LlmPage: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] text-zinc-500 mb-1">Variant B 模型</label>
-                    <input value={abModel} onChange={(e) => setAbModel(e.target.value)} className="input-field font-mono text-xs" />
+                    <input aria-label="A/B 实验模型" value={abModel} onChange={(e) => setAbModel(e.target.value)} className="input-field font-mono text-xs" />
                   </div>
                   <div>
                     <label className="block text-[11px] text-zinc-500 mb-1">B 流量比例 (0~1)</label>
@@ -197,7 +197,7 @@ export const LlmPage: React.FC = () => {
               <input value={promptCode} onChange={(e) => setPromptCode(e.target.value)} className="input-field font-mono text-xs" placeholder="prompt_code" />
               <input value={promptAgent} onChange={(e) => setPromptAgent(e.target.value)} className="input-field font-mono text-xs" placeholder="agent_code" />
             </div>
-            <textarea rows={2} value={sysPrompt} onChange={(e) => setSysPrompt(e.target.value)} className="input-field text-xs" />
+            <textarea aria-label="系统提示词" rows={2} value={sysPrompt} onChange={(e) => setSysPrompt(e.target.value)} className="input-field text-xs" />
             <div className="flex gap-2">
               <input value={promptNotes} onChange={(e) => setPromptNotes(e.target.value)} className="input-field text-xs" placeholder="变更备注" />
               <button type="submit" className="btn-secondary shrink-0 text-xs">
@@ -206,7 +206,7 @@ export const LlmPage: React.FC = () => {
             </div>
           </form>
 
-          <div className="max-h-56 overflow-y-auto divide-y divide-zinc-100 border-t border-zinc-100 pt-2">
+          <div tabIndex={0} role="region" aria-label="提示词版本" className="max-h-56 overflow-y-auto divide-y divide-zinc-100 border-t border-zinc-100 pt-2">
             {prompts.slice(0, 14).map((p) => (
               <div key={p.id} className="flex items-center justify-between gap-2 py-2 text-xs">
                 <div className="min-w-0">

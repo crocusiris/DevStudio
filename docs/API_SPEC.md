@@ -4,7 +4,7 @@ Base URL in development: `http://localhost:8000` (Vite proxies `/api` to `http:/
 
 ## 1. System & Projects
 - `GET /api/system/status`
-  -> `{ status, version, db_backend, pgvector_enabled, sandbox: {...}, counts: { projects, tasks, pending_approvals, workflows, rag_documents, memories_active, skills, marketplace_installed, mcp_servers, llm_traces } }`
+  -> `{ status, version, db_backend, pgvector_configured, pgvector_enabled, pgvector_degraded, pgvector_pending, rag_reranker, sandbox: {...}, counts: { projects, tasks, pending_approvals, workflows, rag_documents, memories_active, skills, marketplace_installed, mcp_servers, llm_traces } }`
 - `GET /api/projects` -> `Project[]`
 - `POST /api/projects` `{ name, root_path, description?, default_branch? }` -> `Project`
 - `DELETE /api/projects/{project_id}` -> `{ deleted: true }`
@@ -56,7 +56,7 @@ Base URL in development: `http://localhost:8000` (Vite proxies `/api` to `http:/
 ## 4. Governed RAG Knowledge Base & Gold Sets
 - `GET /api/rag/collections` -> `Array<{ collection, document_count, current_document_count, chunk_count }>`
 - `DELETE /api/rag/collections/{collection}` -> `{ deleted_documents }`
-- `POST /api/rag/ingest` `{ collection, documents?: [{ source_path, content, doc_type?, allowed_principals?, metadata? }], directory_path?, allowed_principals? }` -> `{ collection, results, ingested, skipped }`
+- `POST /api/rag/ingest` `{ collection, documents?: [{ source_path, content, doc_type?, allowed_principals?, metadata? }], directory_path?, allowed_principals? }` -> `{ collection, results, ingested, skipped, mirror_pending }`
 - `GET /api/rag/documents?collection=&actor=*&include_history=false` -> `RagDocument[]`
 - `POST /api/rag/search` `{ collection, query, top_k, actor, principals?, use_rerank?, include_expired_versions? }` -> `{ query, collection, backend, reranker_used, results: [...] }`
 - `GET /api/rag/gold-sets?collection=` -> `GoldSet[]`
@@ -67,12 +67,12 @@ Base URL in development: `http://localhost:8000` (Vite proxies `/api` to `http:/
 ## 5. Controlled Long-Term Memory (90-Day Decay & Scope Isolation)
 - `POST /api/memory/extract` `{ text, scope_type, scope_id, source_task_id?, use_llm? }` -> `MemoryCandidate[]`
 - `GET /api/memory/candidates?scope_type=&scope_id=&status=` -> `MemoryCandidate[]`
-- `POST /api/memory/candidates/{candidate_id}/review` `{ reviewer, action: "confirm" | "reject", override_content?, override_category?, replace_conflict? }` -> `{ candidate, memory }`
+- `POST /api/memory/candidates/{candidate_id}/review` `{ reviewer, action: "confirm" | "reject", override_content?, override_category?, replace_conflict? }` -> `{ candidate, memory }` Returns 409 when the candidate has already been reviewed.
 - `GET /api/memory/items?scope_type=&scope_id=&status=` -> `MemoryItem[]`
 - `POST /api/memory/items/{memory_id}/refresh` `{ actor? }` -> `MemoryItem`
 - `PATCH /api/memory/items/{memory_id}` `{ content?, category?, actor? }` -> `MemoryItem`
 - `DELETE /api/memory/items/{memory_id}` -> `MemoryItem`
-- `POST /api/memory/expire-sweep` `{ as_of? }` -> `{ cutoff, expired_count, expired_ids }`
+- `POST /api/memory/expire-sweep` `{ as_of? }` -> `{ cutoff, expired_count, expired_ids }` Send an ISO 8601 timestamp with timezone or omit the cutoff. Invalid timestamps return 422.
 - `GET /api/memory/audit?memory_id=&limit=50` -> `MemoryAuditLog[]`
 
 ## 6. Skills, Strict Approval Isolation & Docker Sandbox

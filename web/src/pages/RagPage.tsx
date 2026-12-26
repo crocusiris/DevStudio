@@ -70,7 +70,10 @@ export const RagPage: React.FC = () => {
           },
         ],
       });
-      setIngestMsg(`入库完成：新增/更新 ${res.ingested} 篇，跳过未变更 ${res.skipped} 篇`);
+      setIngestMsg(
+        `已新增或更新 ${res.ingested} 篇，跳过 ${res.skipped} 篇。` +
+        (res.mirror_pending ? "内容已保存到 SQLite，等待同步到向量库。" : "")
+      );
       await Promise.all([loadCollections(), loadDocs()]);
     } catch (e: any) {
       setErr(e.message);
@@ -95,7 +98,8 @@ export const RagPage: React.FC = () => {
         allowed_principals: principals.length ? principals : ["*"],
       });
       setIngestMsg(
-        `目录扫描完成：入库 ${res.documents_ingested ?? 0}，跳过 ${res.documents_skipped ?? 0}，切分 ${res.chunks_created ?? 0} chunks`
+        `目录入库 ${res.documents_ingested ?? 0} 篇，跳过 ${res.documents_skipped ?? 0} 篇，共 ${res.chunks_created ?? 0} 个分块。` +
+        (res.mirror_pending ? "内容已保存到 SQLite，等待同步到向量库。" : "")
       );
       await Promise.all([loadCollections(), loadDocs()]);
     } catch (e: any) {
@@ -157,13 +161,17 @@ export const RagPage: React.FC = () => {
                     ? "border-brand-300 bg-brand-50 text-brand-700 font-medium"
                     : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
                 }`}
-                onClick={() => setSelectedCol(c.collection)}
               >
-                <BookOpen className="h-3 w-3" />
-                {c.collection}
-                <span className="font-mono text-[10px] opacity-75">
-                  ({c.document_count}d / {c.chunk_count}c)
-                </span>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5"
+                  aria-pressed={selectedCol === c.collection}
+                  onClick={() => setSelectedCol(c.collection)}
+                >
+                  <BookOpen className="h-3 w-3" />
+                  {c.collection}
+                  <span className="font-mono text-[10px]">({c.document_count}d / {c.chunk_count}c)</span>
+                </button>
                 <button
                   type="button"
                   onClick={(ev) => {
@@ -171,6 +179,7 @@ export const RagPage: React.FC = () => {
                     handleDeleteCol(c.collection);
                   }}
                   className="ml-0.5 text-zinc-400 hover:text-rose-600"
+                  aria-label={`删除知识库 ${c.collection}`}
                   title="删除 Collection"
                 >
                   <Trash2 className="h-3 w-3" />
@@ -235,8 +244,8 @@ export const RagPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-zinc-600 mb-1">文档内容</label>
-              <textarea
+              <label htmlFor="rag-content" className="block text-xs font-medium text-zinc-600 mb-1">文档内容</label>
+              <textarea id="rag-content"
                 rows={5}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}

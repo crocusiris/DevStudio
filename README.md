@@ -30,7 +30,7 @@ DevStudio 是一个面向**软件项目理解与研发治理**的开源多 Agent
 
 ## 构建和验证安装包
 
-在源码根目录使用 Python 3.11 及以上版本、uv、Node.js 和 npm 执行 `uv build`。构建过程在临时目录使用 `web/package-lock.json` 安装前端依赖并编译页面。生成的 wheel 和 sdist 都包含页面、内置资源包、默认 Gold Set 和 MCP 示例服务。安装这两种发行包时无需 Node.js。
+在源码根目录使用 Python 3.11 及以上版本、uv、Node.js（推荐 22.12 及以上版本）和 npm 执行 `uv build`。构建过程在临时目录使用 `web/package-lock.json` 安装前端依赖并编译页面。生成的 wheel 和 sdist 都包含页面、内置资源包、默认 Gold Set 和 MCP 示例服务。安装这两种发行包时无需 Node.js。包内的 cl100k_base 分词表在加载时校验 SHA-256，安装好依赖后可以在空缓存、无网络环境下使用本地模型启动。
 
 在独立虚拟环境中分别验证两种产物，示例适用于 Linux 和 macOS。
 

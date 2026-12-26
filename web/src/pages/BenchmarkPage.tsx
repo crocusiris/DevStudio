@@ -98,8 +98,8 @@ export const BenchmarkPage: React.FC = () => {
       <div className="surface-card p-5 flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <div>
-            <label className="block text-xs font-medium text-zinc-600 mb-1">评测套件</label>
-            <select value={suite} onChange={(e) => setSuite(e.target.value as any)} className="input-field !w-44 text-xs">
+            <label htmlFor="benchmark-suite" className="block text-xs font-medium text-zinc-600 mb-1">评测套件</label>
+            <select id="benchmark-suite" value={suite} onChange={(e) => setSuite(e.target.value as any)} className="input-field !w-44 text-xs">
               <option value="rag">RAG (Gold Set)</option>
               <option value="llm">LLM (Fallback & Trace)</option>
               <option value="workflow">Workflow (LangGraph 编译)</option>
@@ -109,12 +109,12 @@ export const BenchmarkPage: React.FC = () => {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-zinc-600 mb-1">RAG Collection</label>
-            <input value={collection} onChange={(e) => setCollection(e.target.value)} className="input-field !w-44 font-mono text-xs" />
+            <label htmlFor="benchmark-collection" className="block text-xs font-medium text-zinc-600 mb-1">RAG Collection</label>
+            <input id="benchmark-collection" value={collection} onChange={(e) => setCollection(e.target.value)} className="input-field !w-44 font-mono text-xs" />
           </div>
           <div>
-            <label className="block text-xs font-medium text-zinc-600 mb-1">Top K</label>
-            <input type="number" min={1} max={10} value={topK} onChange={(e) => setTopK(Number(e.target.value))} className="input-field !w-20 text-center text-xs" />
+            <label htmlFor="benchmark-top-k" className="block text-xs font-medium text-zinc-600 mb-1">Top K</label>
+            <input id="benchmark-top-k" type="number" min={1} max={10} value={topK} onChange={(e) => setTopK(Number(e.target.value))} className="input-field !w-20 text-center text-xs" />
           </div>
         </div>
 

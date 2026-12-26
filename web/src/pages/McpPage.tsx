@@ -175,7 +175,7 @@ export const McpPage: React.FC = () => {
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <input value={name} onChange={(e) => setName(e.target.value)} className="input-field text-xs" placeholder="Server 名称" />
-              <select value={transport} onChange={(e) => setTransport(e.target.value as any)} className="input-field text-xs">
+              <select aria-label="MCP 传输方式" value={transport} onChange={(e) => setTransport(e.target.value as any)} className="input-field text-xs">
                 <option value="stdio">stdio</option>
                 <option value="http">http</option>
               </select>
@@ -248,7 +248,7 @@ export const McpPage: React.FC = () => {
               <h3 className="text-sm font-semibold text-zinc-900">测试调用（受审批策略约束）</h3>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <select
+              <select aria-label="测试调用工具"
                 value={invokeToolName}
                 onChange={(e) => setInvokeToolName(e.target.value)}
                 className="input-field font-mono text-xs"

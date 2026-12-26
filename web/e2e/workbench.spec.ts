@@ -13,11 +13,26 @@ const pages = [
   ["Benchmark 评测", "Benchmark 评测"],
 ] as const;
 
-test("ten pages open from the sidebar", async ({ page }) => {
+test("ten pages open from the sidebar", async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
+  if (browserName === "chromium") {
+    await page.addScriptTag({ path: "node_modules/axe-core/axe.min.js" });
+  }
   for (const [label, heading] of pages) {
     await page.getByRole("button", { name: label }).click();
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    if (browserName === "chromium") {
+      await page.waitForLoadState("networkidle");
+      const issues = await page.evaluate(async () => {
+        const { axe } = window as Window & { axe: typeof import("axe-core") };
+        const report = await axe.run({
+          runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+        });
+        return report.violations.map(({ id, nodes }) => ({ id, targets: nodes.map((node) => node.target) }));
+      });
+      expect.soft(issues, heading).toEqual([]);
+    }
   }
 });
 

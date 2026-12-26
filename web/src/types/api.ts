@@ -17,6 +17,9 @@ export interface SystemStatus {
   version: string;
   db_backend: string;
   pgvector_enabled: boolean;
+  pgvector_configured: boolean;
+  pgvector_degraded: boolean;
+  pgvector_pending: number;
   rag_reranker: string;
   sandbox: SandboxStatus;
   counts: {

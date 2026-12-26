@@ -627,11 +627,11 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
     <div className="rounded-xl border border-amber-100 bg-amber-50/40 p-2.5">
       <div className="mb-2 text-[11px] font-semibold text-amber-800">可视化条件构建器</div>
       <div className="space-y-2">
-        <select className="input-field !bg-white !py-1.5 font-mono text-[10px]" value={conditionVariable} disabled={conditionOperator === "default/else"} onChange={(event) => setConditionVariable(event.target.value)}>
+        <select aria-label="条件变量" className="input-field !bg-white !py-1.5 font-mono text-[10px]" value={conditionVariable} disabled={conditionOperator === "default/else"} onChange={(event) => setConditionVariable(event.target.value)}>
           {upstreamVariables.map((variable) => <option key={variable} value={variable}>{variable}</option>)}
         </select>
         <div className="flex gap-2">
-          <select className="input-field !w-28 !bg-white !py-1.5 font-mono text-[10px]" value={conditionOperator} onChange={(event) => setConditionOperator(event.target.value as ConditionOperator)}>
+          <select aria-label="条件运算符" className="input-field !w-28 !bg-white !py-1.5 font-mono text-[10px]" value={conditionOperator} onChange={(event) => setConditionOperator(event.target.value as ConditionOperator)}>
             {([">=", ">", "==", "!=", "<", "<=", "contains", "default/else"] as ConditionOperator[]).map((operator) => <option key={operator} value={operator}>{operator}</option>)}
           </select>
           <input className="input-field min-w-0 flex-1 !bg-white !py-1.5 font-mono text-[10px]" value={conditionTarget} disabled={conditionOperator === "default/else"} onChange={(event) => setConditionTarget(event.target.value)} placeholder="目标值" />
@@ -647,10 +647,10 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
 
   const renderNodeConfig = (node: WorkflowNode) => {
     if (node.type === "agent") {
-      return <div><label className="mb-1 block text-xs text-zinc-500">agent_type</label><select className="input-field" value={configText(node, "agent_type")} onChange={(event) => updateSelectedConfig("agent_type", event.target.value)}><option value="reviewer">reviewer</option><option value="analyzer">analyzer</option><option value="coach">coach</option><option value="planner">planner</option><option value="reporter">reporter</option><option value="custom">custom</option><optgroup label="Legacy aliases"><option value="pr_reviewer">pr_reviewer</option><option value="architect">architect</option><option value="learning_coach">learning_coach</option><option value="security_reviewer">security_reviewer</option></optgroup></select></div>;
+      return <div><label className="mb-1 block text-xs text-zinc-500">agent_type</label><select aria-label="agent_type" className="input-field" value={configText(node, "agent_type")} onChange={(event) => updateSelectedConfig("agent_type", event.target.value)}><option value="reviewer">reviewer</option><option value="analyzer">analyzer</option><option value="coach">coach</option><option value="planner">planner</option><option value="reporter">reporter</option><option value="custom">custom</option><optgroup label="Legacy aliases"><option value="pr_reviewer">pr_reviewer</option><option value="architect">architect</option><option value="learning_coach">learning_coach</option><option value="security_reviewer">security_reviewer</option></optgroup></select></div>;
     }
     if (node.type === "skill") {
-      return <div><label className="mb-1 block text-xs text-zinc-500">skill_code</label><select className="input-field" value={configText(node, "skill_code")} onChange={(event) => updateSelectedConfig("skill_code", event.target.value)}><option value="">选择 Skill</option>{skills.map((skill) => <option key={skill.skill_code} value={skill.skill_code}>{skill.name} · {skill.version}</option>)}</select></div>;
+      return <div><label className="mb-1 block text-xs text-zinc-500">skill_code</label><select aria-label="skill_code" className="input-field" value={configText(node, "skill_code")} onChange={(event) => updateSelectedConfig("skill_code", event.target.value)}><option value="">选择 Skill</option>{skills.map((skill) => <option key={skill.skill_code} value={skill.skill_code}>{skill.name} · {skill.version}</option>)}</select></div>;
     }
     if (node.type === "rag_query") {
       return <><div><label className="mb-1 block text-xs text-zinc-500">collection</label><input className="input-field" value={configText(node, "collection")} onChange={(event) => updateSelectedConfig("collection", event.target.value)} /></div><div><label className="mb-1 block text-xs text-zinc-500">query</label><textarea className="input-field font-mono text-xs" rows={3} value={configText(node, "query")} onChange={(event) => updateSelectedConfig("query", event.target.value)} /></div></>;
@@ -659,15 +659,15 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
       const serverId = configText(node, "server_id");
       const toolName = configText(node, "tool_name");
       return <>
-        <div><label className="mb-1 block text-xs text-zinc-500">MCP Server</label><select className="input-field font-mono text-xs" value={serverId} onChange={(event) => updateNode(node.id, (current) => ({ ...current, config: { ...current.config, server_id: event.target.value, tool_name: "" } }))}><option value="">选择 MCP Server</option>{serverId && !mcpServers.some((server) => server.id === serverId) && <option value={serverId}>{serverId} · unavailable</option>}{mcpServers.map((server) => <option key={server.id} value={server.id}>{server.name} · {server.id}</option>)}</select></div>
-        <div><label className="mb-1 block text-xs text-zinc-500">Tool</label><select className="input-field font-mono text-xs" value={toolName} disabled={!selectedMcpServer} onChange={(event) => updateSelectedConfig("tool_name", event.target.value)}><option value="">选择 Tool</option>{toolName && !selectedMcpServer?.tools.some((tool) => tool.tool_name === toolName) && <option value={toolName}>{toolName} · unavailable</option>}{selectedMcpServer?.tools.map((tool) => <option key={tool.id} value={tool.tool_name}>{tool.tool_name}{tool.enabled ? "" : " · disabled"}</option>)}</select></div>
+        <div><label className="mb-1 block text-xs text-zinc-500">MCP Server</label><select aria-label="MCP Server" className="input-field font-mono text-xs" value={serverId} onChange={(event) => updateNode(node.id, (current) => ({ ...current, config: { ...current.config, server_id: event.target.value, tool_name: "" } }))}><option value="">选择 MCP Server</option>{serverId && !mcpServers.some((server) => server.id === serverId) && <option value={serverId}>{serverId} · unavailable</option>}{mcpServers.map((server) => <option key={server.id} value={server.id}>{server.name} · {server.id}</option>)}</select></div>
+        <div><label className="mb-1 block text-xs text-zinc-500">Tool</label><select aria-label="Tool" className="input-field font-mono text-xs" value={toolName} disabled={!selectedMcpServer} onChange={(event) => updateSelectedConfig("tool_name", event.target.value)}><option value="">选择 Tool</option>{toolName && !selectedMcpServer?.tools.some((tool) => tool.tool_name === toolName) && <option value={toolName}>{toolName} · unavailable</option>}{selectedMcpServer?.tools.map((tool) => <option key={tool.id} value={tool.tool_name}>{tool.tool_name}{tool.enabled ? "" : " · disabled"}</option>)}</select></div>
       </>;
     }
     if (node.type === "condition") {
       return <><div><label className="mb-1 block text-xs text-zinc-500">expression</label><textarea className="input-field font-mono text-xs" rows={3} value={configText(node, "expression")} onChange={(event) => updateSelectedConfig("expression", event.target.value)} placeholder="{{review_pr.risk_score}} >= 0.4" /></div>{renderConditionBuilder(configText(node, "expression"), (expression) => updateSelectedConfig("expression", expression))}</>;
     }
     if (node.type === "human_approval") {
-      return <div><label className="mb-1 block text-xs text-zinc-500">reason</label><textarea className="input-field" rows={3} value={configText(node, "reason")} onChange={(event) => updateSelectedConfig("reason", event.target.value)} /></div>;
+      return <div><label className="mb-1 block text-xs text-zinc-500">reason</label><textarea aria-label="审批原因" className="input-field" rows={3} value={configText(node, "reason")} onChange={(event) => updateSelectedConfig("reason", event.target.value)} /></div>;
     }
     return <div className="rounded-lg bg-zinc-50 p-3 text-xs text-zinc-500">此节点类型无额外配置。</div>;
   };
@@ -681,7 +681,7 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
       <p className="mb-2 text-[10px] leading-relaxed text-zinc-400">{isInput ? "目标输入字段 ← 上游模板变量" : "目标字段名 ← 源输出路径，支持 summary.risk_score"}</p>
       {isInput && <div className="mb-2 rounded-lg bg-zinc-50 p-2"><div className="mb-1.5 text-[10px] font-medium text-zinc-500">上游变量快捷芯片 · 点击追加</div><div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">{upstreamVariables.map((variable) => <button type="button" key={variable} className="max-w-full truncate rounded-full border border-zinc-200 bg-white px-2 py-1 font-mono text-[9px] text-zinc-600 hover:border-brand-200 hover:text-brand-700" title={`追加 ${variable}`} onClick={() => appendInputVariable(variable)}>{variable}</button>)}</div></div>}
       <div className="space-y-2">
-        {Object.entries(mapping).map(([key, value]) => <div key={key} className="space-y-1 rounded-lg bg-zinc-50 p-2"><div className="flex gap-1"><input className="input-field !px-2 !py-1 font-mono text-[10px]" value={key} onChange={(event) => updateMapping(field, key, event.target.value)} /><button type="button" className="text-zinc-400 hover:text-rose-500" onClick={() => removeMapping(field, key)}><Trash2 className="h-3 w-3" /></button></div><input className="input-field !px-2 !py-1 font-mono text-[10px]" value={value} onChange={(event) => updateMapping(field, key, key, event.target.value)} placeholder={isInput ? "{{node.field}}" : "summary.risk_score"} /></div>)}
+        {Object.entries(mapping).map(([key, value]) => <div key={key} className="space-y-1 rounded-lg bg-zinc-50 p-2"><div className="flex gap-1"><input className="input-field !px-2 !py-1 font-mono text-[10px]" value={key} onChange={(event) => updateMapping(field, key, event.target.value)} /><button type="button" aria-label={`删除映射 ${key}`} className="text-zinc-400 hover:text-rose-500" onClick={() => removeMapping(field, key)}><Trash2 className="h-3 w-3" /></button></div><input className="input-field !px-2 !py-1 font-mono text-[10px]" value={value} onChange={(event) => updateMapping(field, key, key, event.target.value)} placeholder={isInput ? "{{node.field}}" : "summary.risk_score"} /></div>)}
         {Object.keys(mapping).length === 0 && <div className="text-[11px] text-zinc-400">{isInput ? <>支持 {"{{node.field}}"} 与 {"{{inputs.field}}"} 模板</> : "添加输出字段映射，支持嵌套源路径"}</div>}
       </div>
     </div>;
@@ -693,7 +693,7 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
       {notice && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</div>}
 
       <div className="surface-card flex flex-wrap items-center gap-2 p-3">
-        <select className="input-field !w-52" value={workflowId} onChange={(event) => { const workflow = workflows.find((item) => item.id === event.target.value); if (workflow) openWorkflow(workflow); }}>
+        <select aria-label="选择工作流" className="input-field !w-52" value={workflowId} onChange={(event) => { const workflow = workflows.find((item) => item.id === event.target.value); if (workflow) openWorkflow(workflow); }}>
           {!workflowId && <option value="">未保存的 Workflow</option>}
           {workflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name} · v{workflow.version}</option>)}
         </select>
@@ -712,7 +712,7 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
         <span className="mx-2 h-5 w-px bg-zinc-200" />
         <button type="button" className={`btn-secondary ${connectionMode ? "!border-brand-300 !bg-brand-50 !text-brand-700" : ""}`} onClick={() => { setConnectionMode((mode) => !mode); setConnectionSource(null); }}><Link2 className="h-3.5 w-3.5" />连线模式 {connectionMode ? "开启" : "关闭"}</button>
         {connectionMode && <span className="text-xs text-brand-600">{connectionSource ? `源节点 ${connectionSource} → 请选择目标节点` : "点击源节点，再点击目标节点"}</span>}
-        {validation && <span className={`ml-auto text-xs font-medium ${validation.valid ? "text-emerald-600" : "text-rose-600"}`}>{validation.valid ? "DAG valid" : validation.errors.join(" · ")}</span>}
+        {validation && <span className={`ml-auto text-xs font-medium ${validation.valid ? "text-emerald-700" : "text-rose-700"}`}>{validation.valid ? "DAG valid" : validation.errors.join(" · ")}</span>}
       </div>
 
       {compilePreview && <div className="surface-card flex flex-wrap items-center gap-1.5 px-3 py-2">
@@ -726,12 +726,12 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
       {jsonOpen && (
         <div className="surface-card p-4">
           <div className="mb-2 flex items-center justify-between"><span className="text-xs font-semibold text-zinc-700">WorkflowDefinition JSON</span><button type="button" className="btn-secondary !py-1" onClick={applyJson}>应用到画布</button></div>
-          <textarea className="input-field h-64 font-mono text-xs" value={jsonText} onChange={(event) => setJsonText(event.target.value)} spellCheck={false} />
+          <textarea aria-label="工作流定义 JSON" className="input-field h-64 font-mono text-xs" value={jsonText} onChange={(event) => setJsonText(event.target.value)} spellCheck={false} />
         </div>
       )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className="relative h-[480px] overflow-auto rounded-xl border border-zinc-200/80 bg-[#f6f8fc] xl:col-span-9">
+        <div tabIndex={0} role="region" aria-label="工作流画布" className="relative h-[480px] overflow-auto rounded-xl border border-zinc-200/80 bg-[#f6f8fc] xl:col-span-9">
           {hasTakenEdges && <div className="pointer-events-none sticky left-3 top-3 z-20 float-right mr-3 flex gap-2 rounded-lg border border-zinc-200 bg-white/95 px-2.5 py-1.5 text-[9px] shadow-sm backdrop-blur"><span className="flex items-center gap-1 text-emerald-700"><span className="h-0.5 w-4 bg-emerald-500" />已执行路径</span><span className="flex items-center gap-1 text-zinc-400"><span className="w-4 border-t border-dashed border-zinc-300" />未命中分支</span></div>}
           <div className="relative" style={{ width: canvasWidth, height: canvasHeight, backgroundImage: "radial-gradient(circle, #d4d4d8 1px, transparent 1px)", backgroundSize: "20px 20px" }}>
             <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}>
@@ -799,7 +799,7 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
           {selectedNode && (
             <div className="space-y-4">
               <div><div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Node Inspector</div><div className="mt-1 font-mono text-xs text-brand-600">{selectedNode.id}</div></div>
-              <div><label className="mb-1 block text-xs text-zinc-500">label</label><input className="input-field" value={selectedNode.label} onChange={(event) => updateNode(selectedNode.id, (node) => ({ ...node, label: event.target.value }))} /></div>
+              <div><label className="mb-1 block text-xs text-zinc-500">label</label><input aria-label="节点名称" className="input-field" value={selectedNode.label} onChange={(event) => updateNode(selectedNode.id, (node) => ({ ...node, label: event.target.value }))} /></div>
               {selectedNode.type === "condition" && <button type="button" className="btn-secondary w-full !border-amber-200 !bg-amber-50 !text-amber-700" onClick={generateConditionBranches}><GitBranch className="h-3.5 w-3.5" />+ 生成 True/False 分支</button>}
               {selectedNode.type === "parallel" && <button type="button" className="btn-secondary w-full !border-indigo-200 !bg-indigo-50 !text-indigo-700" onClick={addParallelBranch}><GitFork className="h-3.5 w-3.5" />+ 添加并行分支节点</button>}
               {renderNodeConfig(selectedNode)}
@@ -811,8 +811,8 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
           {selectedEdge && (
             <div className="space-y-4">
               <div><div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Edge Inspector</div><div className="mt-2 flex items-center gap-2 font-mono text-xs text-zinc-700"><span className="truncate">{selectedEdge.source}</span><ArrowRight className="h-3 w-3 text-brand-500" /><span className="truncate">{selectedEdge.target}</span></div></div>
-              <div><label className="mb-1 block text-xs text-zinc-500">label</label><input className="input-field" value={selectedEdge.label ?? ""} onChange={(event) => updateEdge(selectedEdge.id, { label: event.target.value })} /></div>
-              <div><label className="mb-1 block text-xs text-zinc-500">condition expression</label><textarea className="input-field font-mono text-xs" rows={5} value={selectedEdge.condition ?? ""} onChange={(event) => updateEdge(selectedEdge.id, { condition: event.target.value })} placeholder="{{review_pr.risk_score}} >= 0.4" /></div>
+              <div><label className="mb-1 block text-xs text-zinc-500">label</label><input aria-label="连线名称" className="input-field" value={selectedEdge.label ?? ""} onChange={(event) => updateEdge(selectedEdge.id, { label: event.target.value })} /></div>
+              <div><label className="mb-1 block text-xs text-zinc-500">condition expression</label><textarea aria-label="连线条件" className="input-field font-mono text-xs" rows={5} value={selectedEdge.condition ?? ""} onChange={(event) => updateEdge(selectedEdge.id, { condition: event.target.value })} placeholder="{{review_pr.risk_score}} >= 0.4" /></div>
               {renderConditionBuilder(selectedEdge.condition ?? "", (condition) => updateEdge(selectedEdge.id, { condition }))}
               <button type="button" className="btn-secondary w-full !border-rose-200 !text-rose-600" onClick={deleteSelection}><Trash2 className="h-3.5 w-3.5" />Delete Edge</button>
             </div>
@@ -822,7 +822,7 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
 
       <div className="surface-card p-4">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-4"><label className="mb-1.5 block text-xs font-medium text-zinc-600">Run Inputs JSON</label><textarea className="input-field h-32 font-mono text-xs" value={runInputs} onChange={(event) => setRunInputs(event.target.value)} spellCheck={false} /></div>
+          <div className="lg:col-span-4"><label htmlFor="workflow-inputs" className="mb-1.5 block text-xs font-medium text-zinc-600">Run Inputs JSON</label><textarea id="workflow-inputs" className="input-field h-32 font-mono text-xs" value={runInputs} onChange={(event) => setRunInputs(event.target.value)} spellCheck={false} /></div>
           <div className="lg:col-span-8">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div className="flex rounded-lg bg-zinc-100 p-0.5"><button type="button" className={`rounded-md px-2.5 py-1.5 text-[10px] font-medium ${runPanelTab === "outputs" ? "bg-white text-zinc-800 shadow-sm" : "text-zinc-500"}`} onClick={() => setRunPanelTab("outputs")}>节点输出 (Outputs)</button><button type="button" className={`rounded-md px-2.5 py-1.5 text-[10px] font-medium ${runPanelTab === "traces" ? "bg-white text-zinc-800 shadow-sm" : "text-zinc-500"}`} onClick={() => setRunPanelTab("traces")}>I/O 映射追踪 (I/O Traces)</button></div>{run && <span className={`rounded-full px-2 py-1 text-[10px] font-medium ring-1 ring-inset ${nodeStatusStyle(run.status)}`}>{run.status} · {run.id}</span>}</div>
             {!run && <div className="flex h-28 items-center justify-center rounded-xl border border-dashed border-zinc-200 text-xs text-zinc-400">保存并运行后显示节点输出与 I/O 映射追踪</div>}

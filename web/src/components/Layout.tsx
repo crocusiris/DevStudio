@@ -69,8 +69,8 @@ export function Layout({ activePage, onSelectPage, onOpenPalette, status, offlin
         {group('能力管理', CAPABILITIES_NAV)}
       </div>
       <div className="flex items-center gap-2 border-t border-zinc-200 px-3 py-5 text-xs text-zinc-600">
-        <span className={'h-2 w-2 rounded-full ' + (offline ? 'bg-rose-600' : status ? 'bg-emerald-600' : 'bg-zinc-400')} />
-        {offline ? '服务不可用' : status ? '运行正常' : '连接中'}
+        <span className={'h-2 w-2 rounded-full ' + (offline ? 'bg-rose-600' : status?.pgvector_degraded ? 'bg-amber-500' : status ? 'bg-emerald-600' : 'bg-zinc-400')} />
+        {offline ? '服务不可用' : status?.pgvector_degraded ? '向量库降级' : status ? '运行正常' : '连接中'}
         {status && !offline && <span className="ml-auto text-zinc-500" title={'存储 / 沙箱'}>{status.db_backend} · {status.sandbox.configured_mode}</span>}
       </div>
     </div>

@@ -123,7 +123,7 @@ export const MemoryPage: React.FC = () => {
       <div className="surface-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="text-xs font-medium text-zinc-500">权限隔离 Scope:</span>
-          <select
+          <select aria-label="记忆范围类型"
             value={scopeType}
             onChange={(e) => setScopeType(e.target.value as any)}
             className="input-field !w-32 text-xs"
@@ -132,13 +132,13 @@ export const MemoryPage: React.FC = () => {
             <option value="team">team</option>
             <option value="user">user</option>
           </select>
-          <input
+          <input aria-label="记忆范围 ID"
             value={scopeId}
             onChange={(e) => setScopeId(e.target.value)}
             className="input-field !w-36 font-mono text-xs"
             placeholder="scope_id"
           />
-          <select
+          <select aria-label="记忆状态"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="input-field !w-32 text-xs"
