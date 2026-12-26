@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -239,6 +240,24 @@ class SkillSandboxRunner:
             "duration_ms": round((time.perf_counter() - started) * 1000.0, 2),
         }
 
+    @staticmethod
+    def _remove_timed_out_container(name: str) -> str:
+        # Killing the CLI alone leaves the workload running in the daemon.
+        try:
+            subprocess.run(
+                ["docker", "container", "rm", "--force", name],
+                timeout=5, capture_output=True, text=True, check=False,
+            )
+            check = subprocess.run(
+                ["docker", "container", "ls", "--all", "--quiet", "--filter", f"name=^/{name}$"],
+                timeout=5, capture_output=True, text=True, check=True,
+            )
+            if not check.stdout.strip():
+                return ""
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return f" Could not verify cleanup of container {name}."
+
     def execute_code_skill(self, skill: dict, inputs: dict, sandbox_override: str | None = None) -> dict:
         settings = get_settings()
         mode = sandbox_override or settings.skill_sandbox
@@ -259,7 +278,8 @@ class SkillSandboxRunner:
         docker_command_preview = self.build_docker_command(package_dir, entrypoint, payload_json)
         started = time.perf_counter()
         if mode == "docker":
-            command = docker_command_preview
+            container_name = f"devstudio-skill-{uuid.uuid4().hex}"
+            command = [*docker_command_preview[:2], "--name", container_name, *docker_command_preview[2:]]
             run_kwargs: dict[str, Any] = {}
         else:
             command = [sys.executable, str(script_path)]
@@ -280,6 +300,8 @@ class SkillSandboxRunner:
             duration = round((time.perf_counter() - started) * 1000.0, 2)
             stdout = _as_text(exc.stdout)
             stderr = _as_text(exc.stderr)
+            if mode == "docker":
+                stderr += self._remove_timed_out_container(container_name)
             raise SkillSandboxError(
                 f"Skill execution timed out after {timeout} seconds in {mode} sandbox. "
                 f"stdout: {stdout} stderr: {stderr}",

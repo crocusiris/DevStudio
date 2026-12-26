@@ -145,14 +145,17 @@ class ServiceContainer:
         )
 
     def resolve_repo_path(self, project_id: str | None = None, repo_path: str | None = None) -> str:
-        if repo_path:
-            return str(Path(repo_path).expanduser().resolve())
-        if project_id:
+        if repo_path is not None and not repo_path.strip():
+            raise ValueError("Repository path must not be empty")
+        path = Path(repo_path).expanduser().resolve() if repo_path else None
+        if project_id is not None:
             proj = self.projects.get(project_id)
             if not proj:
                 raise ValueError(f"Project '{project_id}' not found")
+            if path is not None and path != Path(proj["root_path"]).resolve():
+                raise ValueError("Repository path does not match the registered project")
             return proj["root_path"]
-        return str(Path(self.settings.project_root).resolve())
+        return str(path or self.settings.project_root.resolve())
 
     def system_status(self) -> dict[str, Any]:
         row = self.db.fetchone(

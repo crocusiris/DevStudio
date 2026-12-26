@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ast
+import base64
+import gzip
 import hashlib
 import math
 import re
@@ -11,7 +13,22 @@ from typing import Any
 import tiktoken
 
 
-_ENCODING = tiktoken.get_encoding("cl100k_base")
+# OpenAI cl100k_base ranks and pattern from tiktoken_ext.openai_public.
+# The pinned table is packaged so even an empty cache never needs a network request.
+def _load_encoding() -> tiktoken.Encoding:
+    data = gzip.decompress(Path(__file__).with_name("data").joinpath("cl100k_base.tiktoken.gz").read_bytes())
+    if hashlib.sha256(data).hexdigest() != "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7":
+        raise RuntimeError("Invalid bundled cl100k_base vocabulary")
+    ranks = {base64.b64decode(token): int(rank) for token, rank in (line.split() for line in data.splitlines())}
+    return tiktoken.Encoding(
+        name="cl100k_base",
+        pat_str="'(?i:[sdmt]|ll|ve|re)|[^\\r\\n\\p{L}\\p{N}]?+\\p{L}++|\\p{N}{1,3}+| ?[^\\s\\p{L}\\p{N}]++[\\r\\n]*+|\\s++$|\\s*[\\r\\n]|\\s+(?!\\S)|\\s",
+        mergeable_ranks=ranks,
+        special_tokens={},
+    )
+
+
+_ENCODING = _load_encoding()
 
 
 @dataclass
@@ -24,7 +41,7 @@ class ChunkSpec:
 
 
 def count_tokens(text: str) -> int:
-    return len(_ENCODING.encode(text))
+    return len(_ENCODING.encode_ordinary(text))
 
 
 def detect_doc_type(source_path: str, explicit_type: str | None = None) -> str:
@@ -111,7 +128,7 @@ def _materialize_segments(
         content = segment["content"]
         if not content:
             continue
-        tokens = _ENCODING.encode(content)
+        tokens = _ENCODING.encode_ordinary(content)
         windows: list[tuple[int, int]] = []
         if len(tokens) <= max_tokens:
             windows.append((0, len(tokens)))

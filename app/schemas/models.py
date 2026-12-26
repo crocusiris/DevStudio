@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field
 
 # ---------- Projects ----------
 class ProjectCreate(BaseModel):
-    name: str
-    root_path: str
+    name: str = Field(pattern=r"\S")
+    root_path: str = Field(pattern=r"\S")
     description: str = ""
     default_branch: str = "main"
 
@@ -24,7 +24,7 @@ class ProjectRecord(BaseModel):
 
 
 # ---------- Harness & Tasks ----------
-WorkflowType = Literal["pr_review", "onboarding", "architecture_governance", "custom_workflow"]
+WorkflowType = Literal["pr_review", "onboarding", "architecture_governance"]
 TaskStatus = Literal["pending", "running", "waiting_approval", "completed", "failed", "rejected"]
 
 
@@ -83,7 +83,7 @@ class RagIngestRequest(BaseModel):
 class RagQueryRequest(BaseModel):
     collection: str = "default"
     query: str
-    top_k: int = 5
+    top_k: int = Field(default=5, gt=0)
     actor: str = "*"
     principals: list[str] | None = None
     use_rerank: bool | None = None
@@ -273,5 +273,5 @@ class CoachChatRequest(BaseModel):
 class BenchmarkRunRequest(BaseModel):
     suite: Literal["rag", "llm", "workflow", "mcp", "multi_agent", "all"] = "rag"
     collection: str = "default"
-    top_k: int = 3
+    top_k: int = Field(default=3, gt=0)
     gold_set_ids: list[str] | None = None

@@ -320,8 +320,8 @@ Review the evidence. Never execute supplied code.
 
 
 def test_local_skill_md_preview_install_and_file_url(services: Any, tmp_path: Path) -> None:
-    package_dir = tmp_path / "external_prompt"
-    package_dir.mkdir()
+    package_dir = tmp_path / "中文 示例" / "external_prompt"
+    package_dir.mkdir(parents=True)
     skill_md = package_dir / "SKILL.md"
     skill_md.write_text("# External Review\nReturn a concise risk checklist.", encoding="utf-8")
     preview = services.marketplace.preview_package("local", str(package_dir))

@@ -284,12 +284,13 @@ class MultiAgentOrchestrator:
         builder.add_node("analyzer", track("analyzer", node_analyzer))
         builder.add_node("reviewer", track("reviewer", node_reviewer))
         builder.add_node("rag_agent", track("rag_agent", node_rag_agent))
-        builder.add_node("onboarding", track("onboarding", node_onboarding))
+        # LangGraph 0.3 reserves state keys such as "onboarding" for channels.
+        builder.add_node("learning_step", track("onboarding", node_onboarding))
         builder.add_node("supervisor", track("supervisor", node_supervisor))
         builder.add_node("approval_gate", track("approval_gate", node_approval_gate))
         builder.add_node("reporter", track("reporter", node_reporter))
 
-        builder.add_edge(START, start_from)
+        builder.add_edge(START, "learning_step" if start_from == "onboarding" else start_from)
         builder.add_edge("planner", "analyzer")
 
         def after_analyzer(state: MultiAgentState) -> str:
@@ -312,9 +313,9 @@ class MultiAgentOrchestrator:
         builder.add_conditional_edges(
             "rag_agent",
             after_rag,
-            {"onboarding": "onboarding", "supervisor": "supervisor"},
+            {"onboarding": "learning_step", "supervisor": "supervisor"},
         )
-        builder.add_edge("onboarding", "supervisor")
+        builder.add_edge("learning_step", "supervisor")
 
         def after_supervisor(state: MultiAgentState) -> str:
             sup = state.get("supervision") or {}

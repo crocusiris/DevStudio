@@ -8,9 +8,9 @@ import time
 from typing import Any
 
 import httpx
-import tiktoken
 
 from app.config import get_settings
+from app.providers.chunking import count_tokens
 from app.persistence.db import Database, from_json, get_db, new_id, to_json, utc_now_iso
 
 
@@ -132,11 +132,7 @@ MODEL_PRICING_PER_1K: dict[str, tuple[float, float]] = {
 def _estimate_tokens(text: str) -> int:
     if not text:
         return 0
-    try:
-        enc = tiktoken.get_encoding("cl100k_base")
-        return len(enc.encode(text))
-    except Exception:
-        return max(1, len(text) // 4)
+    return count_tokens(text)
 
 
 def _estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:

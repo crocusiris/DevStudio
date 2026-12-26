@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -55,6 +55,8 @@ def create_app() -> FastAPI:
 
         @app.get("/{asset_path:path}", include_in_schema=False)
         def serve_frontend_asset(asset_path: str) -> FileResponse:
+            if asset_path.split("/", 1)[0] == "api":
+                raise HTTPException(status_code=404, detail="Not Found")
             candidate = (dist_dir / asset_path).resolve()
             if candidate.is_file() and dist_dir.resolve() in candidate.parents:
                 return FileResponse(candidate)

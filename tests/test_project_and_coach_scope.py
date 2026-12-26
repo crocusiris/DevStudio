@@ -63,3 +63,33 @@ def test_coach_uses_requested_memory_scope(client: TestClient, monkeypatch: pyte
     assert response.status_code == 200
     assert seen == {"scope_type": "team", "scope_id": "platform"}
     assert any("platform review must name an owner" in item for item in response.json()["active_memories_used"])
+
+
+def test_project_path_must_agree_and_custom_tasks_use_workflow_api(client: TestClient, tmp_path: Path) -> None:
+    for key in ("name", "root_path"):
+        payload = {"name": "example", "root_path": str(tmp_path), key: "  "}
+        assert client.post("/api/projects", json=payload).status_code == 422
+
+    project = client.post("/api/projects", json={"name": "sample", "root_path": str(tmp_path)}).json()
+    body = {"workflow_type": "onboarding", "project_id": project["id"], "repo_path": str(tmp_path / "other")}
+    assert client.post("/api/tasks", json=body).status_code == 400
+    assert client.post("/api/tasks", json={**body, "project_id": "missing"}).status_code == 400
+    assert client.post("/api/tasks", json={"workflow_type": "custom_workflow"}).status_code == 422
+    assert get_container().resolve_repo_path(project["id"], str(tmp_path)) == str(tmp_path.resolve())
+
+
+def test_api_fallback_and_rag_validation(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dist = tmp_path / "web" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "index.html").write_text("spa")
+    monkeypatch.setattr(type(get_settings()), "resource_root", property(lambda _: tmp_path))
+    with TestClient(create_app()) as frontend:
+        assert frontend.get("/some/route").text == "spa"
+        missing = frontend.get("/api/no-such-route")
+        assert missing.status_code == 404 and missing.json()["detail"] == "Not Found"
+    for limit in (0, -1):
+        assert client.post("/api/rag/search", json={"query": "x", "top_k": limit}).status_code == 422
+        assert client.post("/api/benchmarks/run", json={"suite": "rag", "top_k": limit}).status_code == 422
+    doc = {"source_path": "token.txt", "content": "Literal <|endoftext|> text"}
+    response = client.post("/api/rag/ingest", json={"documents": [doc]})
+    assert response.json()["ingested"] == 1

@@ -213,7 +213,12 @@ class McpService:
             discovered = list_resp.get("result", {}).get("tools", [])
         elif server["transport"] == "http":
             resp = self._http_rpc(server, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
-            discovered = resp.get("result", {}).get("tools", [])
+            if not isinstance(resp, dict) or "error" in resp or resp.get("id") != 2:
+                raise RuntimeError("MCP tools/list failed or returned a mismatched response")
+            result = resp.get("result")
+            if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+                raise RuntimeError("Invalid MCP tools/list result")
+            discovered = result["tools"]
         else:
             discovered = []
 

@@ -143,7 +143,7 @@ def embed_text(text: str, dim: int | None = None) -> list[float]:
             response.raise_for_status()
             values = response.json()["data"][0]["embedding"]
             vector = [float(value) for value in values]
-            if not vector or not all(math.isfinite(value) for value in vector):
+            if len(vector) != embedding_dim or not all(math.isfinite(value) for value in vector):
                 raise ValueError("Embedding API returned an invalid vector")
             return vector
     except Exception:

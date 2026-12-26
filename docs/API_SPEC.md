@@ -78,6 +78,7 @@ Base URL in development: `http://localhost:8000` (Vite proxies `/api` to `http:/
 ## 6. Skills, Strict Approval Isolation & Docker Sandbox
 - `GET /api/skills` -> `Skill[]`
 - `GET /api/skills/sandbox-status` -> `{ configured_mode, docker_binary_available, docker_daemon_reachable, docker_image, security_constraints: {...} }`
+- `POST /api/skills/sandbox-probe` `{ run_self_test?: boolean }` checks Docker availability and optionally runs the isolated self-test.
 - `GET /api/skills/{skill_code}` -> `Skill`
 - `GET /api/skills/{skill_code}/versions` -> `SkillVersion[]`
 - `GET /api/skills/{skill_code}/diff?from_version=&to_version=` -> `{ from_version, to_version, changes }`
@@ -120,3 +121,7 @@ Base URL in development: `http://localhost:8000` (Vite proxies `/api` to `http:/
 ## 10. Benchmark Suite
 - `POST /api/benchmarks/run` `{ suite: "rag" | "llm" | "workflow" | "mcp" | "multi_agent" | "all", collection?, top_k?, gold_set_ids? }` -> `BenchmarkRun`
 - `GET /api/benchmarks/runs?suite=&limit=30` -> `BenchmarkRun[]`
+
+## Request boundaries
+
+Unknown API routes return JSON 404 even when the SPA is installed. Project names and paths cannot be blank. When a project ID is supplied, it must exist and an optional repository path must resolve to the same root. A conflicting path or unknown ID returns 400. Use the workflow execute endpoint for custom workflows. Both search and benchmark requests require positive integer `top_k` values. Invalid request bodies return 422. MCP discovery reports a failed JSON-RPC exchange as 400 even if older tools are cached.

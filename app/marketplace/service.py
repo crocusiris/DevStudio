@@ -8,7 +8,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import httpx
 
@@ -321,9 +322,11 @@ class MarketplaceService:
             manifest = convert_skill_md_to_manifest(content, source_name=source_name, source_url=source_url)
             return _LoadedPackage(manifest, package_dir, source_url)
         if source_type == "url":
-            if source.startswith("file://"):
+            if source.lower().startswith("file:"):
                 parsed = urlparse(source)
-                return self._load_local(Path(unquote(parsed.path)))
+                if parsed.netloc.lower() not in ("", "localhost") or parsed.query or parsed.fragment:
+                    raise ValueError("Expected a local file URI")
+                return self._load_local(Path(url2pathname(parsed.path)))
             content = self._fetch_url(source)
             return self._manifest_from_remote_content(source, content)
         if source_type == "github":
