@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.agents.memory_agent import MemoryService
+from app.agents.collaboration import model_info
 from app.providers.llm import LLMProvider
 
 
@@ -28,6 +29,7 @@ class RagAgent:
         memory_scope_id: str = "default",
         top_k: int = 5,
         task_id: str | None = None,
+        context: str = "",
     ) -> dict[str, Any]:
         rag_hits: list[dict[str, Any]] = []
         backend = "sqlite"
@@ -58,7 +60,12 @@ class RagAgent:
             f"RAG Evidence ({len(rag_hits)}):\n{chr(10).join(evidence_lines) or '(none)'}\n"
             f"Active Scoped Memories ({len(memories)}):\n{chr(10).join(mem_lines) or '(none)'}"
         )
-        llm_res = self.llm.complete("rag", prompt, task_id=task_id)
+        local = f"检索到 {len(rag_hits)} 条资料和 {len(memories)} 条已确认记忆。"
+        if rag_hits:
+            local += f"首条依据来自 {rag_hits[0]['source_path']}，请核对适用范围。"
+        elif not memories:
+            local += "缺少可引用的团队约定，不能据此判定合规。"
+        llm_res = self.llm.complete("rag", prompt + context, task_id=task_id, local_response=local)
         return {
             "query": query,
             "collection": collection,
@@ -67,5 +74,5 @@ class RagAgent:
             "hits": rag_hits,
             "memories": memories,
             "synthesis": llm_res["content"],
-            "llm_trace_id": llm_res["trace_id"],
+            **model_info(llm_res),
         }

@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from app.agents.collaboration import model_info
 from app.providers.llm import LLMProvider
 
 
@@ -57,6 +58,7 @@ class ProjectAnalyzer:
         team_standards: list[str] | None = None,
         focus_areas: list[str] | None = None,
         task_id: str | None = None,
+        context: str = "",
     ) -> dict[str, Any]:
         root = Path(repo_path).resolve()
         if not root.exists():
@@ -267,7 +269,11 @@ class ProjectAnalyzer:
             f"Findings ({len(findings)}): {[f['title'] for f in findings[:8]]}\n"
             f"Focus Areas: {focus_areas or ['architecture', 'coupling', 'tech_debt']}"
         )
-        llm_res = self.llm.complete("analyzer", prompt, task_id=task_id)
+        local = (f"扫描 {total_files} 个文件、{len(module_list)} 个模块，发现 {len(cycles)} 条循环依赖、"
+                 f"{len(high_coupling)} 个高耦合模块。")
+        if high_coupling:
+            local += f"优先检查 {high_coupling[0]['module']} 的调用边界。"
+        llm_res = self.llm.complete("analyzer", prompt + context, task_id=task_id, local_response=local)
 
         return {
             "repo_name": root.name,
@@ -287,7 +293,7 @@ class ProjectAnalyzer:
             "standard_checks": standard_checks,
             "findings": findings,
             "llm_synthesis": llm_res["content"],
-            "llm_trace_id": llm_res["trace_id"],
+            **model_info(llm_res),
         }
 
     def _detect_frameworks(self, fname: str, text: str, stack: set[str]) -> None:

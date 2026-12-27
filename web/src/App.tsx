@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { readRunningTask } from "./hooks/useLiveTask";
 import { api } from "./api/client";
 import { CommandPalette } from "./components/CommandPalette";
 import { Layout } from "./components/Layout";
@@ -16,10 +17,11 @@ const LlmPage = lazy(() => import("./pages/LlmPage").then((mod) => ({ default: m
 const BenchmarkPage = lazy(() => import("./pages/BenchmarkPage").then((mod) => ({ default: mod.BenchmarkPage })));
 
 export default function App() {
+  const [savedTask] = useState(readRunningTask);
   const [activePage, setActivePage] = useState<PageId>("workspace");
-  const [activeWorkflow, setActiveWorkflow] = useState<BusinessWorkflowType>("pr_review");
+  const [activeWorkflow, setActiveWorkflow] = useState<BusinessWorkflowType>(savedTask?.workflow ?? "pr_review");
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
-  const [projectId, setProjectId] = useState("");
+  const [projectId, setProjectId] = useState(savedTask?.projectId ?? "");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);

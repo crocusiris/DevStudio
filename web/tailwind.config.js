@@ -5,15 +5,16 @@ export default {
     extend: {
       colors: {
         brand: {
-          50: "#edf4ff", 100: "#d9e8ff", 200: "#bfd7ff", 300: "#99bdfa",
-          400: "#5487df", 500: "#2167d8", 600: "#155bc9", 700: "#154da4", 800: "#163f84", 900: "#173563",
+          50: "#f5f3ff", 100: "#ede9ff", 200: "#dcd5ff", 300: "#c1b4ff",
+          400: "#9985ff", 500: "#7357f6", 600: "#6442e8", 700: "#5432cc", 800: "#4426a5", 900: "#37237a",
         },
         zinc: {
-          50: "#f6f8fc", 100: "#eef3f9", 200: "#dce4ef", 300: "#c1cede",
-          400: "#5a6b82", 500: "#53637b", 600: "#44546c", 700: "#34455e",
-          800: "#26374e", 900: "#17263e", 950: "#11213a",
+          50: "#f8f9fb", 100: "#f0f1f5", 200: "#e2e4eb", 300: "#c9cdd9",
+          400: "#6a7184", 500: "#62687c", 600: "#52596d", 700: "#3d4357",
+          800: "#292e40", 900: "#191d2f", 950: "#101322",
         },
       },
+      borderRadius: { lg: "7px", xl: "9px", "2xl": "13px" },
       fontFamily: {
         sans: [
           "Segoe UI",
@@ -22,7 +23,7 @@ export default {
           "Noto Sans CJK SC",
           "sans-serif",
         ],
-        mono: ["JetBrains Mono", "Fira Code", "ui-monospace", "SFMono-Regular", "monospace"],
+        mono: ["JetBrains Mono", "Fira Code", "SFMono-Regular", "Consolas", "DejaVu Sans Mono", "Microsoft YaHei", "monospace"],
       },
     },
   },

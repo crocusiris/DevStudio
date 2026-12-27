@@ -392,6 +392,13 @@ export interface McpServer {
   created_at: string;
 }
 
+export type LlmProtocol = "openai" | "anthropic";
+export interface LlmProviders {
+  default_provider: LlmProtocol;
+  default_model: string;
+  providers: Record<LlmProtocol, { host: string | null; key_configured: boolean }>;
+}
+
 export interface LlmPrompt {
   id: string;
   prompt_code: string;

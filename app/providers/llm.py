@@ -7,11 +7,10 @@ import re
 import time
 from typing import Any
 
-import httpx
-
 from app.config import get_settings
-from app.providers.chunking import count_tokens
 from app.persistence.db import Database, from_json, get_db, new_id, to_json, utc_now_iso
+from app.providers.chunking import count_tokens
+from app.providers.llm_protocols import invoke_remote, split_route
 
 
 DEFAULT_PROMPTS: list[dict[str, str]] = [
@@ -136,7 +135,7 @@ def _estimate_tokens(text: str) -> int:
 
 
 def _estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
-    in_price, out_price = MODEL_PRICING_PER_1K.get(model, (0.0005, 0.0015))
+    in_price, out_price = MODEL_PRICING_PER_1K.get(split_route(model, "")[1], (0.0005, 0.0015))
     return round((input_tokens / 1000.0) * in_price + (output_tokens / 1000.0) * out_price, 6)
 
 
@@ -391,6 +390,7 @@ class LLMProvider:
         force_model: str | None = None,
         simulate_failure_models: set[str] | None = None,
         ab_seed: str | None = None,
+        local_response: str | None = None,
     ) -> dict[str, Any]:
         cfg = self.get_agent_config(agent_code)
         eff_prompt_code = prompt_code or cfg.get("prompt_code") or f"{agent_code}_default"
@@ -434,6 +434,7 @@ class LLMProvider:
                     user_prompt=user_prompt,
                     temperature=cfg["temperature"],
                     max_tokens=cfg["max_tokens"],
+                    local_response=local_response,
                 )
                 used_model = model
                 fallback_used = idx > 0
@@ -508,38 +509,21 @@ class LLMProvider:
         user_prompt: str,
         temperature: float,
         max_tokens: int,
+        local_response: str | None = None,
     ) -> str:
         # Local deterministic models run completely offline with rich domain heuristics
         if model.startswith("local-heuristic"):
+            if local_response is not None:
+                return local_response
             return self._local_heuristic_complete(agent_code, system_prompt, user_prompt, model)
 
-        api_key = self.settings.llm_api_key
-        if not api_key:
-            raise RuntimeError(
-                f"Model '{model}' requires DEVSTUDIO_LLM_API_KEY (falling back to next model)"
-            )
+        return invoke_remote(self.settings, model, system_prompt, user_prompt, temperature, max_tokens)
 
-        url = self.settings.llm_base_url.rstrip("/") + "/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": model,
-            "temperature": 0.6 if model == "kimi-k2.6" else temperature,
-            "max_tokens": max_tokens,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        }
-        if model == "kimi-k2.6":
-            payload["thinking"] = {"type": "disabled"}
-        with httpx.Client(timeout=self.settings.llm_timeout_seconds) as client:
-            resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            return data["choices"][0]["message"]["content"]
+    def test_model(self, model: str) -> dict[str, Any]:
+        """Probe only the requested route, without project data or fallback."""
+        started = time.perf_counter()
+        self._invoke_model(model, "planner", "Reply with OK.", "Connection test", 0.0, 128)
+        return {"model": model, "latency_ms": round((time.perf_counter() - started) * 1000)}
 
     def _local_heuristic_complete(
         self,

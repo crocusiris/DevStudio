@@ -5,6 +5,7 @@ import re
 from collections import defaultdict, deque
 from typing import Annotated, Any, TypedDict
 
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.code_reviewer import CodeReviewer
@@ -32,7 +33,7 @@ class CompiledWorkflowState(TypedDict, total=False):
     executed_order: Annotated[list[str], operator.add]
     paused_node: str | None
     approved_nodes: list[str]
-    final_output: dict[str, Any]
+    final_output: Annotated[dict[str, Any], _merge_dicts]
 
 
 TEMPLATE_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}")
@@ -544,7 +545,10 @@ class WorkflowCompilerService:
         }
 
     # ---------- Compilation to LangGraph StateGraph ----------
-    def compile_to_langgraph(self, definition: dict[str, Any], start_node_override: str | None = None):
+    def compile_to_langgraph(
+        self, definition: dict[str, Any], start_node_override: str | list[str] | None = None,
+        *, approved_nodes: tuple[str, ...] = (),
+    ):
         validation = self.validate_definition(definition)
         if not validation["valid"]:
             raise ValueError(f"Invalid workflow definition: {'; '.join(validation['errors'])}")
@@ -556,13 +560,14 @@ class WorkflowCompilerService:
         for e in edges:
             outgoing[e["source"]].append(e)
 
-        start_id = start_node_override or next(n["id"] for n in nodes if n["type"] == "start")
+        start_ids = start_node_override or next(n["id"] for n in nodes if n["type"] == "start")
 
         builder = StateGraph(CompiledWorkflowState)
         for n in nodes:
             builder.add_node(n["id"], self._make_node_callable(n, outgoing.get(n["id"], [])))
 
-        builder.add_edge(START, start_id)
+        for start_id in ([start_ids] if isinstance(start_ids, str) else start_ids):
+            builder.add_edge(START, start_id)
 
         for nid, n in node_map.items():
             out_edges = outgoing.get(nid, [])
@@ -570,24 +575,7 @@ class WorkflowCompilerService:
                 builder.add_edge(nid, END)
                 continue
 
-            if n["type"] == "human_approval":
-                # Route to next node(s) ONLY if not paused
-                targets = [e["target"] for e in out_edges]
-
-                def make_approval_router(node_id: str, next_targets: list[str]):
-                    def router(state: CompiledWorkflowState):
-                        if state.get("paused_node") == node_id:
-                            return END
-                        return next_targets if len(next_targets) > 1 else next_targets[0]
-
-                    return router
-
-                path_map = {t: t for t in targets}
-                path_map[END] = END
-                builder.add_conditional_edges(nid, make_approval_router(nid, targets), path_map)
-                continue
-
-            has_conditions = any(bool(e.get("condition")) for e in out_edges)
+            has_conditions = n["type"] != "human_approval" and any(bool(e.get("condition")) for e in out_edges)
             if has_conditions:
 
                 def make_cond_router(edge_list: list[dict[str, Any]]):
@@ -619,6 +607,11 @@ class WorkflowCompilerService:
                 for e in out_edges:
                     builder.add_edge(nid, e["target"])
 
+        # Stop before the *whole* parallel step. A node-local snapshot cannot
+        # see sibling results or know which of their successors remain to run.
+        gates = [n["id"] for n in nodes if n["type"] == "human_approval" and n["id"] not in approved_nodes]
+        if gates:
+            return builder.compile(checkpointer=MemorySaver(), interrupt_before=gates)
         return builder.compile()
 
     def _make_node_callable(self, node: dict[str, Any], out_edges: list[dict[str, Any]]):
@@ -630,8 +623,6 @@ class WorkflowCompilerService:
 
         def _exec(state: CompiledWorkflowState) -> CompiledWorkflowState:
             tid = state["task_id"]
-            if state.get("paused_node"):
-                return {}
 
             self.harness.events.append(tid, "node_entered", node_name=nid, payload={"type": ntype, "label": node.get("label", nid)})
 
@@ -708,27 +699,8 @@ class WorkflowCompilerService:
                 )
 
             elif ntype == "human_approval":
-                approved_nodes = list(state.get("approved_nodes") or [])
-                if nid not in approved_nodes:
-                    reason = cfg.get("reason") or f"Workflow node '{node.get('label', nid)}' requires human approval."
-                    snapshot = {
-                        **dict(state),
-                        "paused_node": nid,
-                        "node_statuses": {**dict(state.get("node_statuses") or {}), nid: "waiting_approval"},
-                    }
-                    self.harness.request_approval(
-                        task_id=tid,
-                        node_name=nid,
-                        reason=reason,
-                        state=snapshot,
-                        requested_payload={"workflow_id": state["workflow_id"], "node_id": nid, "node_outputs": state.get("node_outputs", {})},
-                        next_nodes=[e["target"] for e in out_edges] or ["end"],
-                    )
-                    return {
-                        "paused_node": nid,
-                        "node_statuses": {nid: "waiting_approval"},
-                        "executed_order": [nid],
-                    }
+                if nid not in state["approved_nodes"] or nid in state["node_outputs"]:
+                    raise ValueError(f"Missing or already consumed approval for '{nid}'")
                 output = {"approved": True, "node_id": nid}
 
             elif ntype == "end":
@@ -852,9 +824,25 @@ class WorkflowCompilerService:
                         or saved_state.get("task_id") != task_id or saved_state.get("workflow_id") != run_row["workflow_id"]
                         or not any(n["id"] == paused_node and n["type"] == "human_approval" for n in definition["nodes"])):
                     raise ValueError("Invalid workflow approval checkpoint")
+                # Legacy checkpoints list the gate's successors, not the nodes
+                # waiting to run. They must still resume at the gate itself.
+                batch = saved_state.pop("resume_nodes", None)
+                if batch is None:
+                    batch = [paused_node]
+                elif batch != cp.get("next_nodes"):
+                    raise ValueError("Inconsistent workflow approval checkpoint")
+                known = {n["id"] for n in definition["nodes"]}
+                if (not isinstance(batch, list) or paused_node not in batch
+                        or any(not isinstance(n, str) or n not in known or n in saved_state.get("node_outputs", {}) for n in batch)
+                        or len(set(batch)) != len(batch)):
+                    raise ValueError("Invalid pending workflow nodes")
+                # Only committed decisions can authorize a gate. Compiling the
+                # current one is safe because decide_approval must succeed below.
+                approved = [a["node_name"] for a in task["approvals"] if a["status"] == "approved"]
+                approved.append(paused_node)
                 # Compile before consuming the approval, even if the editor has since
                 # renamed, replaced or deleted the live definition.
-                compiled = self.compile_to_langgraph(definition, start_node_override=paused_node)
+                compiled = self.compile_to_langgraph(definition, start_node_override=batch, approved_nodes=tuple(approved))
 
             self.harness.decide_approval(
                 task_id=task_id, decision=decision, reviewer=reviewer, comment=comment, approval_id=approval_id,
@@ -862,9 +850,9 @@ class WorkflowCompilerService:
             if decision == "rejected":
                 return self.get_run(run_row["id"]) or {}
 
-            saved_state["approved_nodes"] = [*(saved_state.get("approved_nodes") or []), paused_node]
+            saved_state["approved_nodes"] = approved
+            saved_state["node_statuses"][paused_node] = "approved"
             saved_state["paused_node"] = None
-            saved_state["executed_order"] = []
             return self._run_compiled(run_row["id"], run_row["workflow_id"], task_id, compiled, saved_state, definition)
 
     def _run_compiled(
@@ -874,24 +862,43 @@ class WorkflowCompilerService:
         task_id: str,
         compiled: Any,
         state: CompiledWorkflowState,
-        definition: dict[str, Any] | None = None,
+        definition: dict[str, Any],
     ) -> dict[str, Any]:
         try:
-            final_state = compiled.invoke(state)
-            taken_edges = (
-                compute_taken_edges(definition, final_state.get("node_statuses", {}), dict(final_state))
-                if definition
-                else []
-            )
+            gate = None
+            if compiled.checkpointer is None:
+                final_state = compiled.invoke(state)
+            else:
+                config = {"configurable": {"thread_id": task_id}}
+                compiled.invoke(state, config)
+                snapshot = compiled.get_state(config)
+                # Persist plain workflow data only. A fresh worker can compile
+                # another graph from the pinned definition and this batch.
+                final_state = dict(snapshot.values)
+                if snapshot.next:
+                    gate = next(n for n in definition["nodes"] if n["type"] == "human_approval"
+                                and n["id"] in snapshot.next and n["id"] not in final_state["approved_nodes"])
+                    final_state["resume_nodes"] = list(snapshot.next)
+                    final_state["paused_node"] = gate["id"]
+                    final_state["node_statuses"][gate["id"]] = "waiting_approval"
+            taken_edges = compute_taken_edges(definition, final_state.get("node_statuses", {}), dict(final_state))
             node_states_payload = {
                 "statuses": final_state.get("node_statuses", {}),
                 "taken_edges": taken_edges,
                 "io_traces": final_state.get("node_io_traces", {}),
             }
-            if final_state.get("paused_node"):
+            if gate is not None:
                 self.db.execute(
-                    "UPDATE workflow_runs SET status = 'waiting_approval', output_json = ?, node_states_json = ? WHERE id = ?",
+                    "UPDATE workflow_runs SET output_json = ?, node_states_json = ? WHERE id = ?",
                     (to_json(final_state.get("node_outputs", {})), to_json(node_states_payload), run_id),
+                )
+                nid = gate["id"]
+                reason = (gate.get("config") or {}).get("reason")
+                self.harness.request_approval(
+                    task_id=task_id, node_name=nid, state=final_state,
+                    reason=reason or f"Workflow node '{gate.get('label', nid)}' requires human approval.",
+                    requested_payload={"workflow_id": workflow_id, "node_id": nid, "node_outputs": final_state["node_outputs"]},
+                    next_nodes=final_state["resume_nodes"],
                 )
             else:
                 with self.db.transaction(immediate=True) as conn:
@@ -914,6 +921,8 @@ class WorkflowCompilerService:
                         ),
                     )
         except Exception as exc:
+            if (self.harness.get_task(task_id) or {}).get("status") != "running":
+                return self.get_run(run_id) or {}
             self.harness.fail_task(task_id, dict(state), error=str(exc), node_name="workflow_runner")
             self.db.execute(
                 "UPDATE workflow_runs SET status = 'failed', output_json = ?, completed_at = ? WHERE id = ?",

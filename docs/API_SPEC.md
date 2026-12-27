@@ -34,9 +34,12 @@ Base URL in development: `http://localhost:8000` (Vite proxies `/api` to `http:/
   }
   ```
   -> `TaskDetail` (`{ id, workflow_type, title, actor, status, input, context, state, checkpoint, pending_node, error, events, artifacts, approvals, created_at, updated_at, completed_at }`)
+- `POST /api/tasks?background=true` accepts the same payload. It returns HTTP 202 with the running task after creation. Each process accepts up to four concurrent background starts. HTTP 503 with `Retry-After` indicates the limit was reached. The default POST remains synchronous.
+- Built-in task state includes `plan.assignments`, `messages`, `tool_results`, `round`, and `next_role` as the graph advances. The [collaboration guide](agent-collaboration.md) covers routing, approval, and retry.
 - `GET /api/tasks?status=&workflow_type=&limit=50` -> `TaskSummary[]`
 - `GET /api/tasks/{task_id}` -> `TaskDetail`
-- `GET /api/tasks/{task_id}/events/stream` -> `text/event-stream` SSE of `harness_events`
+- `GET /api/tasks/{task_id}/events/stream` -> `text/event-stream` SSE of `harness_events`. Each event ID is its sequence number. The optional `Last-Event-ID` header resumes after that sequence. `agent_message` contains the role, round, kind, recipients, source, model, trace ID, and summary. `agent_tool` includes the tool, query, summary, and evidence. A named `status` event closes the stream at approval or completion, rejection, or failure.
+  - On `node_retried`, keep the first `payload.retained_records` entries in the current chronological list of `agent_message` and `agent_tool` records. Append subsequent messages and tool calls to that prefix. The audit log still contains the full event history.
 - `POST /api/tasks/{task_id}/approval` `{ approval_id?, decision: "approved" | "rejected", reviewer, comment }` -> `TaskDetail` (auto-resumes multi-agent graph or visual workflow!)
   Supply the pending approval ID from the displayed task to reject stale actions. A decision can be accepted only once. Stale or duplicate decisions return HTTP 400.
 - `POST /api/tasks/{task_id}/retry` `{ node_name?, actor }` -> `TaskDetail`
@@ -110,6 +113,11 @@ Base URL in development: `http://localhost:8000` (Vite proxies `/api` to `http:/
 - `GET /api/mcp/logs?server_id=&limit=50` -> `McpLog[]`
 
 ## 9. LLM Observability & Routing
+
+Remote model IDs can be prefixed with `openai:` or `anthropic:` in primary, fallback, and B variant fields. Bare remote IDs use `DEVSTUDIO_LLM_PROVIDER`. Local rules run offline. See [configuration and migration](model-routing.md).
+
+- `GET /api/llm/providers` → `{ default_provider, default_model, providers: { openai: { host, key_configured }, anthropic: { host, key_configured } } }`. Hostnames exclude credentials, ports, paths and query strings. Presence of a key does not indicate connectivity.
+- `POST /api/llm/test` with `{ "model": "anthropic:<model-id>" }` → `{ model, latency_ms }`. Sends a fixed test prompt through only the requested model. No fallback, stored trace or project content. A remote call may incur usage charges. Returns HTTP 502 on provider failure and HTTP 422 on invalid input.
 - `GET /api/llm/prompts?agent_code=` -> `PromptVersion[]`
 - `POST /api/llm/prompts` `{ prompt_code, agent_code, system_prompt, user_template?, notes? }` -> `PromptVersion`
 - `POST /api/llm/prompts/{prompt_code}/activate/{version}` -> `PromptVersion`

@@ -1,189 +1,178 @@
+<div align="center">
+  <img src="web/public/devstudio.svg" alt="DevStudio 标志" width="112" height="112" />
+  <h1>DevStudio</h1>
+  <p><strong>面向本地代码仓库的多智能体开发工作台</strong></p>
+  <p>
+    <a href="https://github.com/crocusiris/DevStudio/actions/workflows/minimum.yml"><img src="https://img.shields.io/github/actions/workflow/status/crocusiris/DevStudio/minimum.yml?branch=main&amp;label=CI&amp;style=flat-square&amp;logo=github&amp;logoColor=white" alt="持续集成状态" /></a>
+    <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python 3.11 及以上" /></a>
+    <a href="web/package.json"><img src="https://img.shields.io/badge/React-18-087EA4?style=flat-square&amp;logo=react&amp;logoColor=white" alt="React 18" /></a>
+    <a href="#系统架构"><img src="https://img.shields.io/badge/FastAPI-LangGraph-008479?style=flat-square&amp;logo=fastapi&amp;logoColor=white" alt="FastAPI 和 LangGraph" /></a>
+    <a href="#模型接入"><img src="https://img.shields.io/badge/OpenAI-Anthropic-6747D9?style=flat-square" alt="兼容 OpenAI 和 Anthropic 接口" /></a>
+  </p>
+  <hr />
+</div>
 
+**合并 PR 前，查清影响范围和测试缺口。**
 
-# DevStudio 中文说明
+把一段 Diff 交给 DevStudio，它会追踪调用关系、检索团队规范，并在发现硬编码密钥等严重风险时暂停审查，等待人工审批。你也可以用同一个仓库为新成员生成学习手册，或找出值得优先重构的模块。默认在本地运行，无需模型密钥。
 
-DevStudio 是一个面向**软件项目理解与研发治理**的开源多 Agent 工作台。它帮助研发团队更快看懂陌生系统、在代码合并前发现变更风险，并持续治理架构漂移与技术债。
+[快速开始](#快速开始) · [核心功能](#核心功能) · [多智能体协作](#多智能体协作) · [系统架构](#系统架构) · [使用示例](#使用示例) · [模型接入](#模型接入) · [文档](#文档)
 
-产品围绕三个实际业务工作流展开：
+## 核心功能
 
-- **PR 变更风险审查**：分析 Pull Request 的影响范围、调用链风险和测试缺口，辅助审核并生成可审计的决策报告。
-- **项目入职与架构学习**：把陌生仓库转化为架构导览、模块说明、学习计划和交互式项目陪练，帮助新人更快进入项目。
-- **架构与技术债治理**：定期发现模块耦合、依赖风险、架构漂移和规范偏离，形成可执行的治理建议。
+| 功&nbsp;能 | 可以做什么 | 详&nbsp;情 |
+| --- | --- | --- |
+| **PR 审查** | 粘贴 Diff 或比较分支，查看受影响的调用方、风险依据和补测建议。 | [审查示例](#审查高风险变更) |
+| **项目入门** | 按学习目标和经验生成模块导览与分阶段计划，向项目陪练追问代码细节。 | [接口示例](#生成学习手册) |
+| **架构治理** | 检查循环依赖和模块耦合，按优先级列出技术债和改进建议。 | [治理示例](#排查循环依赖) |
+| **协作复核** | 实时查看角色分工、工具依据和复核意见，断线重连后继续跟踪进度。 | [协作示例](#多智能体协作) |
+| **流程编排** | 在画布上配置条件分支、并行任务和人工审批，批准后从检查点继续。 | [执行机制](docs/workflow_runtime.md) |
+| **项目知识** | 按权限检索代码与文档，查看引用来源，确认后将团队约定写入记忆。 | [知识管理](docs/rag_governance.md) |
+| **模型路由** | 为各个智能体选择本地规则、OpenAI 或 Anthropic，设置备用模型和 A/B 实验。 | [接入指南](docs/model-routing.md) |
+| **工具扩展** | 接入 MCP 工具、导入 `SKILL.md` 或安装插件，分别授权手动测试和工作流调用。 | [插件开发](docs/plugin_contributing.md) |
+| **效果评测** | 比较检索命中率，查看报告收录的意见数、复核次数和工具调用次数。 | [评测接口](docs/API_SPEC.md#10-benchmark-suite) |
 
-三个场景共享同一套项目上下文和治理能力，因此审核结论、架构决策和团队规范可以持续复用，而不是散落在不同的对话中。
+## 多智能体协作
 
-它不是代码编写 IDE，核心目标是让研发过程更容易理解、审计、评估和持续改进。
+**如果一段改动把密钥写进了代码，哪些调用方会受影响？**
 
-## 项目亮点
+在工作台运行[高风险示例](#审查高风险变更)，可以看到智能体如何一起回答这个问题。
 
-- **多 Agent 协作而非单次 Prompt**：通过 LangGraph 编排 Planner、项目分析、代码审查、RAG、监督和报告节点。
-- **Harness Runtime 运行时治理**：统一任务上下文、事件时间线、产物、策略、人工审核、持久化与恢复执行。
-- **真正可执行的可视化 Workflow**：前端拖拽画布会编译成 LangGraph 工作流执行，而不只是展示图。
-- **LLM 可观测与可治理**：可查看 Prompt 版本、调用 Trace、token/cost、fallback、A/B Test，以及按 Agent 配置模型。
-- **安全可治理的 Skill 插件体系**：Skill 有契约校验、权限分级、严格审批、版本快照、依赖检测、测试用例和执行日志。
-- **插件市场与外部兼容**：支持内置包、本地路径、URL、GitHub 风格来源，以及外部 `SKILL.md` 自动转换。
-- **Docker 代码型 Skill 沙箱**：第三方代码可以在禁网、只读、限时限资源的临时容器中运行。
-- **受控长期记忆**：对话先经 LLM/规则提取为候选记忆，再通过质量评分、冲突检测、人工确认、生命周期策略和 scope 权限边界沉淀到 RAG。
-- **遗忘衰减而非无限累积**：稳定规则长期保留；普通偏好进入 90 天复核，到期后标记为 `expired` 并退出检索，但保留审计记录，可由用户刷新、更新或删除，避免陈旧偏好和过时决策持续干扰 Agent。
-- **RAG 治理与可评测**：知识库支持增量索引、文档版本化、ACL 权限过滤、BM25/向量混合检索、可选 LLM Rerank 和 Chunk Gold Set。
-- **简洁灵动的响应式工作台**：浅色侧栏和白色工作区，主色为蓝色。首页先选项目和任务，再输入并运行；最近任务列在下方。任务页先给出结论和下一步操作，事件记录按需展开。提供 Ctrl / Command + K 快速导航和移动端菜单，并尊重系统的减少动态效果设置。
+1. **分工**　任务规划根据审查目标安排角色和顺序。有团队规范时，可以先检索约定，再交给代码审查角色核对。
+2. **取证**　代码审查角色标出风险，变更影响工具列出潜在调用方和测试缺口。后续角色会收到上游意见和工具依据。
+3. **复核**　流程监督提出质疑，指定一个角色补查一次。仍有分歧或触发强制审批时，任务暂停，等人工确认后再生成报告。
 
-## 构建和验证安装包
+![高风险示例的协作记录，展示任务分派、变更影响、监督质疑和第二轮复核意见](docs/assets/agent-collaboration.png)
 
-在源码根目录使用 Python 3.11 及以上版本、uv、Node.js（推荐 22.12 及以上版本）和 npm 执行 `uv build`。构建过程在临时目录使用 `web/package-lock.json` 安装前端依赖并编译页面。生成的 wheel 和 sdist 都包含页面、内置资源包、默认 Gold Set 和 MCP 示例服务。安装这两种发行包时无需 Node.js。包内的 cl100k_base 分词表在加载时校验 SHA-256，安装好依赖后可以在空缓存、无网络环境下使用本地模型启动。
+项目入职和架构治理也支持这套协作流程。默认使用本地规则。要让模型安排分工和决定是否补查，可在 **模型设置 → 模型路由** 中为 **任务规划** 和 **流程监督** 分别选择模型。详见[角色分工、工具权限和实时事件接口](docs/agent-collaboration.md)。
 
-在独立虚拟环境中分别验证两种产物，示例适用于 Linux 和 macOS。
+## 系统架构
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" width="900" alt="工作台和外部应用通过 FastAPI 提交任务，LangGraph 编排工作流，Harness 管理审批与恢复，底层共用模型、知识库、工具和存储。" />
+</p>
+
+工作台和脚本使用同一套 [HTTP 接口](docs/API_SPEC.md)。LangGraph 负责编排内置任务和画布上定义的工作流。Harness 记录每一步的事件、审批决定和产物，客户端可通过 SSE 实时查看进度。默认使用 SQLite，向量检索可选用 pgvector。详见[架构说明](docs/architecture.md)。
+
+## 快速开始
+
+默认使用本地规则和 SQLite，**无需模型密钥或 Docker**。准备好 [uv](https://docs.astral.sh/uv/)、[Node.js](https://nodejs.org/) 22.12+ 和 npm。后端支持 Python 3.11 及以上版本，以下命令使用 3.12。
+
+### 安装依赖并构建工作台
+
+```bash
+git clone https://github.com/crocusiris/DevStudio.git
+cd DevStudio
+uv venv --python 3.12
+uv pip install -r pyproject.toml --extra dev
+npm --prefix web ci
+npm --prefix web run build
+```
+
+### 启动服务
+
+```bash
+uv run --no-sync python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。首次从源码启动时，DevStudio 会自动注册自己的仓库，可以直接试用下面的示例。要换成自己的仓库，点击 **注册本地项目**，填写后端所在机器上的项目路径。
+
+## 使用示例
+
+### 审查高风险变更
+
+1. 在工作台选择 **PR 变更风险审查**，点击 **填入高风险示例**。原本从环境变量读取的密钥被直接写进了代码。
+2. 点击 **开始审查**。在 [智能体协作](docs/agent-collaboration.md) 面板查看分工、调用方和复核意见。硬编码密钥会触发严重风险规则，即使未勾选人工审批，任务也会暂停。
+3. 在 **任务与审核** 查看触发审批的原因。选择 **批准并恢复** 生成报告，或选择 **拒绝** 结束任务。审批只控制这次分析，不会合并分支。
+
+![DevStudio 工作台中的高风险示例，展示变更行、文件路径和近期任务](docs/assets/workbench.png)
+
+要审查自己的改动，可用 **分支对比** 比较两个本地分支或提交，底层执行 `git diff base...target`。未提交的改动可以直接粘贴，或通过 **导入文件** 载入 `.diff`、`.patch` 文件。
+
+### 生成学习手册
+
+在 **项目入职与学习** 中填写学习目标，选择经验阶段，点击 **生成学习手册**。也可以在另一个终端用同一套接口发起任务。
+
+```bash
+curl -fsS http://127.0.0.1:8000/api/tasks \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "workflow_type": "onboarding",
+    "learning_goal": "弄清一次代码审查从提交 Diff 到生成报告会经过哪些模块"
+  }'
+```
+
+返回的 `id` 是任务编号。任务完成后，`status` 为 `completed`，`artifacts[0].content` 是 Markdown 格式的学习手册。用 `GET /api/tasks/{id}` 可再次查看报告和执行记录。
+
+### 排查循环依赖
+
+选择 **架构与技术债治理**，在 **关注点** 中填入 `循环依赖, 模块耦合`，点击 **开始治理分析**。报告会列出循环依赖数和按优先级排列的治理建议。要定位具体的依赖路径，可从 `GET /api/tasks/{id}` 返回的 `state.analysis.dependency_graph.cycles` 查看每个环涉及的模块。
+
+## 模型接入
+
+DevStudio 支持 **OpenAI Chat Completions** 和 **Anthropic Messages** 两种非流式文本接口，可连接官方服务或兼容网关。使用 Moonshot 等兼容 Chat Completions 的服务时，选择 OpenAI 格式。
+
+在仓库根目录的 `.env` 中填写需要的连接。只用一种协议时，保留对应的两行即可。密钥只填在后端，使用网关时替换对应的服务地址。
+
+```dotenv
+DEVSTUDIO_OPENAI_BASE_URL=https://api.openai.com/v1
+DEVSTUDIO_OPENAI_API_KEY=
+
+DEVSTUDIO_ANTHROPIC_BASE_URL=https://api.anthropic.com/v1
+DEVSTUDIO_ANTHROPIC_API_KEY=
+```
+
+重启后端，进入 **模型设置 → 模型路由**。选中 **代码审查**（`reviewer`），选择协议并填入服务商提供的模型 ID，点击 **测试连接**，成功后 **保存路由**。下次审查后，可在 **调用记录** 核对实际使用的模型和回退原因。
+
+> 测试连接只发送固定短消息。实际任务可能将 Diff、代码片段和检索到的文档发送给所选服务，请先确认项目允许共享这些内容。
+
+<details>
+<summary>查看模型设置界面与跨协议回退示例</summary>
+
+![按智能体配置协议、主模型、回退模型和分流实验](docs/assets/model-routing.png)
+
+例如，主模型选择 Anthropic，在 **回退模型** 中填写 `openai:模型ID`。将 `模型ID` 换成备用模型的真实 ID。两个服务都不可用时，系统会尝试本地规则。
+
+已有路由保存在数据库中，修改 `DEVSTUDIO_LLM_DEFAULT_MODEL` 不会覆盖它们。单连接配置、旧版迁移和常见问题见[模型接入与迁移](docs/model-routing.md)及[环境变量模板](.env.example)。
+
+</details>
+
+## 开发与验证
+
+后端运行时，另开终端执行 `npm --prefix web run dev`，打开 [前端开发页](http://localhost:5173) 即可使用热更新。修改前端后，重新运行 `npm --prefix web run build` 更新后端提供的静态页面。
+
+```bash
+uv run --no-sync python -m pytest -q
+npm --prefix web run build
+cd web
+npx playwright install chromium
+DEVSTUDIO_PYTHON="$PWD/../.venv/bin/python" npm run test:e2e
+```
+
+<details>
+<summary>构建并验证 Python 发行包</summary>
+
+在仓库根目录执行以下命令。构建时需要 Node.js。发行包已包含工作台、内置插件、分词表、评测集和 MCP 示例服务。
 
 ```bash
 set -e
 uv build
 for artifact in dist/*.whl dist/*.tar.gz; do
-    uv run --isolated --no-project --with "$artifact" python -I scripts/check_installed.py
+  uv run --isolated --no-project --with "$artifact" python -I scripts/check_installed.py
 done
 ```
 
-安装后，从要注册的可写项目目录运行 `python -I -m uvicorn app.main:app --host 127.0.0.1`，访问 `http://127.0.0.1:8000/`。首次启动会把当前目录注册为工作区，默认数据库位于 `./data/devstudio.db`，可通过 `DEVSTUDIO_DB_PATH` 指定绝对路径。源码和可编辑安装仍以仓库根目录为工作区，前端开发沿用 `web/` 下的 npm 命令。
+安装后，在要注册的可写项目目录运行 `python -I -m uvicorn app.main:app --host 127.0.0.1`。数据库默认位于 `./data/devstudio.db`，可用 `DEVSTUDIO_DB_PATH` 指定绝对路径。升级前请备份数据库。
 
-## 接入 Moonshot
+</details>
 
-在项目根目录的本机 `.env` 中设置 `DEVSTUDIO_LLM_BASE_URL=https://api.moonshot.cn/v1`、`DEVSTUDIO_LLM_DEFAULT_MODEL=kimi-k2.6` 和 `DEVSTUDIO_LLM_API_KEY`。长报告可设置 `DEVSTUDIO_LLM_TIMEOUT_SECONDS=120`。语义向量服务使用独立的 `DEVSTUDIO_EMBEDDING_*` 配置。请勿将密钥写入模板、前端或版本库。
+## 文档
 
-已有 SQLite 数据库会保留各 Agent 的模型选择。启用项目虚拟环境，在根目录运行 `python scripts/sync_default_model.py` 预览仍符合出厂设置的条目。备份数据库、确认清单后运行 `python scripts/sync_default_model.py --apply`，再重启服务。已改过模型、提示词标识、采样参数或回退配置的条目不会被覆盖。
-
-运行任务后，在调用记录中检查 `model` 和 `fallback_used`，确认线上模型是否实际完成请求。
-
-## 业务工作流
-
-DevStudio 的目标不是只生成一次性的项目摘要，而是把项目理解转化为可以重复执行、审核和追踪的研发动作。
-
-| 工作流 | 输入 | 输出 | 业务价值 |
-| --- | --- | --- | --- |
-| PR 变更风险审查 | 仓库、分支或 Pull Request Diff | 影响范围、调用链风险、问题发现、测试缺口和审核结论 | 在合并前发现回归风险，为审核者提供可追溯的证据。 |
-| 项目入职与架构学习 | 项目仓库和开发者学习目标 | 架构导览、模块手册、学习计划和追问陪练 | 缩短新人熟悉项目的时间，减少重复讲解成本。 |
-| 架构与技术债治理 | 项目快照、团队规范和历史报告 | 架构漂移、依赖风险、技术债优先级和治理动作 | 让架构质量可见，并支持持续改进而不是问题爆发后再处理。 |
-
-三个工作流共用项目上下文、受控 RAG、长期记忆、Skill、MCP 工具和人工审核。团队可以先启用一个场景，再逐步扩展到其他研发治理流程。
-
-
-## 核心能力
-
-| 模块 | 能力 |
+| 主&nbsp;题 | 相关文档 |
 | --- | --- |
-| 项目分析 | 扫描目录、识别技术栈、归纳模块职责、风险和治理建议。 |
-| 代码审查 | 结合规则、调用链与 LLM 语义审查，输出问题和测试建议。 |
-| RAG 知识加工 | 受治理的项目知识库，支持增量索引、文档版本化、文档级 ACL、BM25/向量混合检索、可选 LLM Rerank；默认 SQLite，可扩展 pgvector。 |
-| 长期记忆 | LLM/规则候选提取、确认入库、冲突替换、质量评分、90 天复核、过期审计与用户/项目/团队隔离。 |
-| 学习陪练 | 基于项目上下文生成学习计划和追问。 |
-| 多 Agent 协作 | Planner、Analyzer、Reviewer、RAG、Supervisor、Reporter 组成协作图。 |
-| Workflow | 拖拽、连线、配置、校验、保存并执行 Workflow JSON。 |
-| 人工审核 | 支持节点级通过/拒绝、checkpoint/resume、重试与恢复事件展示。 |
-| MCP | 支持 Server 配置、工具发现、启停、审批、测试调用和日志追踪。 |
-| Benchmark | 覆盖 LLM、RAG、Workflow、MCP、多 Agent 协作的指标评估，RAG 支持 Chunk Gold Set、Recall@K、Precision@K 和 MRR。 |
+| 系统设计 | [架构概览](docs/architecture.md) · [模块契约](docs/CONTRACTS.md) · [界面设计](DESIGN.md) |
+| 任务与集成 | [智能体协作](docs/agent-collaboration.md) · [HTTP 与 SSE 接口](docs/API_SPEC.md) · [工作流、审批与恢复](docs/workflow_runtime.md) |
+| 模型与知识库 | [模型接入与迁移](docs/model-routing.md) · [环境变量](.env.example) · [检索、记忆与评测](docs/rag_governance.md) |
+| 扩展开发 | [插件开发](docs/plugin_contributing.md) · [发布示例](docs/plugin_publishing_example/README.md) · [技能沙箱](docs/skill_sandbox.md) |
 
-## RAG 治理与评测
-
-RAG 不再只是“切片后能检索”，而是按项目知识库治理的方式设计：
-
-| 能力 | 说明 |
-| --- | --- |
-| 增量索引 | 基于文档内容 hash 判断变化，未变化文件跳过，变化文件生成新版本。 |
-| 文档版本化 | 默认只检索当前版本，旧版本保留 `valid_to`，便于追溯。 |
-| 混合检索 | SQLite 按访问权限与版本筛选，再用 RRF 融合 BM25 和向量检索结果。pgvector 也支持混合检索。 |
-| 代码检索 | 召回扩展候选后按路径、驼峰标识符、缩写和类方法匹配重排。优先展示不同文件的片段，同一文件的其余片段可补齐结果。该步骤无需模型调用或重建向量索引，原始 RRF 分数保留以便诊断。 |
-| 可选 Rerank | 设置 `DEVSTUDIO_RAG_RERANKER=llm` 后启用 LLM Reranker，失败时保留本地代码重排顺序。 |
-| 文档级 ACL | 支持按 principal 限制文档可见性，查询和文档列表都会按 actor 过滤。 |
-| Chunk Gold Set | Benchmark 可维护期望 chunk，计算 Chunk Hit、Recall@K、Precision@K 和 MRR。 |
-| Gold Set UI | Benchmark 页面支持新增、删除、加载 Gold Set，并直接用于 RAG Benchmark。 |
-
-### 文档切分
-
-RAG 入库采用按类型切分，并用 `tiktoken`（`cl100k_base`）统一限制 token 数和设置 overlap：Markdown 保留标题路径；Python 按 AST 类/方法边界切分；Java、TypeScript/TSX 按声明边界切分；其他文本递归兜底。child 块关联 parent 上下文；非代码文本以本地 token-hash 句间相似度启发式标记语义边界。切片元数据存于 `rag_chunk.metadata_json`，向量存于 PostgreSQL/pgvector 的 `rag_chunk.embedding vector(n)`。未配置可用 embedding API 时使用本地 hash fallback。
-
-切分 Gold Set 位于 `tests/data/rag_chunking_gold.json`，覆盖 Markdown、Java、Python 和部署文本，当前 Recall@3 为 1.00。真实 PostgreSQL 集成测试命令：`$env:DEVSTUDIO_TEST_PGVECTOR='1'; .\.venv\Scripts\python.exe -m pytest tests\test_rag_postgres_integration.py -q`。测试使用随机 collection 并在结束时清理。最近验证：集成测试通过，全量测试 14 项通过。
-
-这让知识库从“能查”升级为“可版本化、可授权、可评测、可持续优化”。
-
-## Skill 插件体系
-
-Skill 是可复用能力，例如代码审查、RAG 加工、学习陪练、安全扫描或 Workflow 执行。它可以在 Skills 页面单独测试，也可以加入可视化 Workflow。
-
-已实现的治理能力：
-
-- **契约校验**：安装和预览时校验 `input_schema`、`output_schema`、`permissions`、`execution_type`，避免格式错误的包进入运行时。
-- **权限风险分级**：使用 `safe`、`project-read`、`llm`、`workflow-write`、`network`、`filesystem` 标识访问能力和风险级别。
-- **严格审批**：审批键为 `skill_code + agent_code`。手动测试和工作流执行分别审批，互不放行。
-- **版本与回滚**：安装升级会保留版本快照，可对比和回滚。
-- **依赖声明**：Skill 可声明依赖的 MCP 工具、RAG collection、Prompt 版本和 LLM 模型，运行前会检查缺失项。
-- **测试用例**：插件包可携带测试用例，安装后可一键运行并记录结果。
-- **可信来源**：记录来源 URL、作者、manifest SHA-256 签名校验、安装次数和本地校验状态。
-- **Workflow 输入输出映射**：前序节点输出可映射到 Skill 节点输入，让 Skill 参与复杂工作流。
-
-### Prompt Skill 与代码型 Skill
-
-如果外部来源没有 `plugin.json`，但包含 `SKILL.md`，系统会将其识别为 **Prompt Skill**：只读取其中的指令文本并交给 LLM，不执行第三方代码。
-
-**代码型 Skill** 则带有可执行入口，例如 Python 文件。它能力更强，但必须通过权限审批和沙箱限制后执行。
-
-### Docker 沙箱
-
-当 `.env` 中设置 `DEVSTUDIO_SKILL_SANDBOX=docker` 后，代码型 Skill 会在临时 Docker 容器中执行，并使用以下限制：
-
-- 禁止网络访问。
-- 容器根文件系统只读，Skill 包只读挂载。
-- 限制内存、CPU、进程数和执行超时。
-- 移除 Linux capabilities，禁止提升权限。
-- 执行结束自动删除容器，同时保留调用结果和失败日志。
-
-Docker 沙箱是隔离层，不代表插件天然可信。安装前仍应检查来源、manifest、权限和代码内容。
-
-## 插件市场
-
-Marketplace 支持安装和管理 `skill_pack`、`rag_pack`、`mcp_pack`、`prompt_pack`、`workflow_pack`、`benchmark_pack` 等资源包。
-
-支持的来源：内置资源包、本地目录或 `plugin.json`、URL/GitHub 风格地址，以及外部 `SKILL.md`。安装后可查看已安装资源、来源与信任信息、Skill 列表、权限审批、测试调用、添加到 Workflow 和卸载状态。
-
-### 审批如何隔离
-
-```text
-审批键 = skill_code + agent_code
-```
-
-| Agent code | 使用场景 |
-| --- | --- |
-| `skill_console` | 在 Skills 页面手动点击测试调用。 |
-| `workflow_runner` | 在可视化 Workflow 中自动执行。 |
-
-因此，批准 `skill_console` 不等于批准 `workflow_runner`。Skill 必须在实际运行身份下单独获得批准。
-
-```
-
-## 项目结构
-
-```text
-DevStudio/
-  app/
-    agents/              # 项目分析、代码审查、RAG、学习、报告逻辑
-    api/                 # FastAPI 路由
-    graphs/              # LangGraph 图与 Workflow 编译器
-    harness/             # 上下文、事件、策略、产物、审核/恢复运行时
-    marketplace/         # 资源包预览、安装、可信信息、SKILL.md 兼容层
-    persistence/         # 任务、治理、RAG、Trace 持久化
-    providers/           # LLM、MCP、RAG Provider
-    skills/              # Registry、契约、版本、依赖、沙箱运行时
-  web/                   # React 工作台
-  scripts/               # MCP 启动和测试脚本
-  docs/                  # 设计和实现说明
-```
-
-## 后续计划
-
-已具备、不必再当作缺口的能力：沙箱状态与自检、插件发布示例、后端集成测试、画布分支与输入映射。
-
-本轮之后仍待排期：
-
-- 分支比较的独立界面。
-- 跨快照的架构漂移对比。
-- 入职报告与陪练问答的联动。
-- 任务启动改为真正异步，并支持可续传的事件流。当前 `POST /api/tasks` 同步返回，界面区分执行中和事后事件回放。
-- 持续集成与发布验证。
-
+欢迎在 [GitHub Issues](https://github.com/crocusiris/DevStudio/issues) 反馈问题或提出建议。报告问题时请附上复现步骤和脱敏后的日志。

@@ -6,23 +6,29 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
+from app.agents.collaboration import ReviewOpinion, control_json, model_info
 from app.providers.llm import LLMProvider
+
+
+CREDENTIAL_PATTERN = r"""(api_key|secret_key|password|token)\s*=\s*['"][A-Za-z0-9_\-]{12,}['"]"""
 
 
 RULE_PATTERNS: list[dict[str, str]] = [
     {
         "id": "SEC-SECRET",
         "severity": "critical",
-        "pattern": r"(api_key|secret_key|password|token)\s*=\s*['\"][A-Za-z0-9_\-]{12,}['\"]",
+        "pattern": CREDENTIAL_PATTERN,
         "title": "Hardcoded credential or API key detected in diff",
-        "recommendation": "Move secrets to environment variables or a secret manager.",
+        "recommendation": "请将密钥移回环境变量或密钥管理服务。",
     },
     {
         "id": "SEC-EXEC",
         "severity": "critical",
         "pattern": r"\b(eval|exec)\s*\(|subprocess\.(run|Popen)\([^)]*shell\s*=\s*True",
         "title": "Dangerous dynamic code execution or shell=True invocation",
-        "recommendation": "Avoid eval/exec and pass explicit argument arrays with shell=False.",
+        "recommendation": "请避免动态执行代码，使用明确的命令参数并关闭 shell 模式。",
     },
     {
         "id": "SEC-SQLI",
@@ -61,6 +67,7 @@ class CodeReviewer:
         base_branch: str = "main",
         target_branch: str = "HEAD",
         task_id: str | None = None,
+        context: str = "",
     ) -> dict[str, Any]:
         root = Path(repo_path).resolve()
         effective_diff = diff_text.strip()
@@ -191,6 +198,9 @@ class CodeReviewer:
         else:
             verdict = "APPROVE"
 
+        # Keep the original patch for deterministic checks. Do not relay detected
+        # credential literals to a model or to the subsequent handoff.
+        preview = re.sub(CREDENTIAL_PATTERN, r"\1='[redacted]'", effective_diff, flags=re.IGNORECASE)
         prompt = (
             f"Diff source: {diff_source}\n"
             f"Changed files ({len(changed_files)}): {changed_files[:15]}\n"
@@ -198,14 +208,29 @@ class CodeReviewer:
             f"Impacted callers ({len(impacted_callers)}): {[c['file'] for c in impacted_callers[:10]]}\n"
             f"Rule findings ({len(findings)}): {[f['title'] for f in findings[:10]]}\n"
             f"Test gaps: {[g['file'] for g in test_gaps[:8]]}\n"
-            f"Diff preview:\n{effective_diff[:1600]}"
+            f"Diff preview:\n{preview[:1600]}"
         )
-        llm_res = self.llm.complete("reviewer", prompt, task_id=task_id)
+        if context:
+            prompt += context + (
+                '\n以 JSON 返回 {"summary":"审查结论及证据","request_approval":false}。'
+                "若有规则未发现但需人工确认的风险，说明依据并将 request_approval 设为 true。"
+            )
+        local = (f"检查 {len(changed_files)} 个文件，定位 {len(impacted_callers)} 个潜在调用方，"
+                 f"{len(test_gaps)} 个源文件缺少对应测试改动。")
+        if findings:
+            local += " 触发规则 " + "、".join(dict.fromkeys(f["id"] for f in findings)) + "。"
+        llm_res = self.llm.complete("reviewer", prompt, task_id=task_id, local_response=local)
+        try:
+            opinion = ReviewOpinion.model_validate_json(control_json(llm_res["content"]))
+        except ValidationError:
+            # Unstructured text is advisory and cannot control the policy gate.
+            opinion = ReviewOpinion(summary=llm_res["content"].strip()[:4000] or "未收到审查意见。")
 
         return {
             "diff_source": diff_source,
             "diff_error": "",
-            "verdict": verdict,
+            "verdict": "BLOCK_REQUIRES_APPROVAL" if opinion.request_approval else verdict,
+            "rule_verdict": verdict,
             "risk_score": risk_score,
             "changed_files": changed_files,
             "added_line_count": len(added_lines),
@@ -214,8 +239,9 @@ class CodeReviewer:
             "impacted_callers": impacted_callers,
             "test_gaps": test_gaps,
             "findings": findings,
-            "llm_review": llm_res["content"],
-            "llm_trace_id": llm_res["trace_id"],
+            "llm_review": opinion.summary,
+            "model_requests_approval": opinion.request_approval,
+            **model_info(llm_res),
         }
 
     def _unavailable_review(self, diff_source: str, diff_error: str, task_id: str | None) -> dict[str, Any]:
@@ -241,9 +267,11 @@ class CodeReviewer:
         return "@@" in diff_text or bool(parsed["added_lines"]) or parsed["removed_count"] > 0
 
     def _load_git_diff(self, root: Path, base_branch: str, target_branch: str) -> tuple[str, str]:
+        if any(not ref.strip() or ref.startswith("-") or ".." in ref for ref in (base_branch, target_branch)):
+            return "", "Git diff requires two individual branch names or commit IDs"
         try:
             proc = subprocess.run(
-                ["git", "-C", str(root), "diff", f"{base_branch}...{target_branch}"],
+                ["git", "-C", str(root), "diff", f"{base_branch}...{target_branch}", "--"],
                 capture_output=True,
                 text=True,
                 timeout=5,

@@ -692,36 +692,39 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
       {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
       {notice && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</div>}
 
-      <div className="surface-card flex flex-wrap items-center gap-2 p-3">
-        <select aria-label="选择工作流" className="input-field !w-52" value={workflowId} onChange={(event) => { const workflow = workflows.find((item) => item.id === event.target.value); if (workflow) openWorkflow(workflow); }}>
+      <div className="surface-card divide-y divide-zinc-100">
+      <div className="flex flex-wrap items-center gap-2 p-3">
+        <select aria-label="选择工作流" className="input-field !w-48 max-sm:!w-full" value={workflowId} onChange={(event) => { const workflow = workflows.find((item) => item.id === event.target.value); if (workflow) openWorkflow(workflow); }}>
           {!workflowId && <option value="">未保存的 Workflow</option>}
           {workflows.map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name} · v{workflow.version}</option>)}
         </select>
         <button type="button" className="btn-secondary" onClick={newWorkflow}><Plus className="h-4 w-4" />新建 Workflow</button>
-        <input className="input-field min-w-48 flex-1" value={name} onChange={(event) => setName(event.target.value)} placeholder="Workflow name" />
-        <button type="button" className="btn-secondary" disabled={busy} onClick={() => void autoLayout()}><LayoutGrid className="h-4 w-4" />自动整理布局</button>
-        <button type="button" className="btn-secondary" disabled={busy} onClick={() => void validate()}><CheckCircle2 className="h-4 w-4" />校验 DAG</button>
+        <input aria-label="工作流名称" className="input-field min-w-44 flex-1" value={name} onChange={(event) => setName(event.target.value)} placeholder="Workflow name" />
+        <button type="button" className={`btn-ghost ${jsonOpen ? "!border-brand-200 !bg-brand-50 !text-brand-700" : ""}`} onClick={() => setJsonOpen((open) => !open)}><Braces className="h-4 w-4" />JSON</button>
+        <button type="button" className="btn-ghost" disabled={busy} onClick={() => void autoLayout()}><LayoutGrid className="h-4 w-4" />整理布局</button>
+        <button type="button" className="btn-ghost" disabled={busy} onClick={() => void validate()}><CheckCircle2 className="h-4 w-4" />校验 DAG</button>
         <button type="button" className="btn-secondary" disabled={busy || !name.trim()} onClick={() => void save()}><Save className="h-4 w-4" />保存</button>
         <button type="button" className="btn-primary" disabled={busy || !name.trim()} onClick={() => void execute()}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}运行 Workflow</button>
-        <button type="button" className={`btn-secondary ${jsonOpen ? "!border-brand-200 !bg-brand-50 !text-brand-700" : ""}`} onClick={() => setJsonOpen((open) => !open)}><Braces className="h-4 w-4" />JSON 视图</button>
       </div>
 
-      <div className="surface-card flex flex-wrap items-center gap-1.5 p-3">
-        <span className="mr-1 text-xs font-medium text-zinc-500">节点面板</span>
+      <div className="flex flex-wrap items-center gap-1.5 p-3">
+        <span className="mr-1 text-xs font-medium text-zinc-500">添加节点</span>
         {paletteTypes.map((type) => <button type="button" key={type} className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-600 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 pressable" onClick={() => addNode(type)}><Plus className="mr-1 inline h-3 w-3" />{type}</button>)}
         <span className="mx-2 h-5 w-px bg-zinc-200" />
         <button type="button" className={`btn-secondary ${connectionMode ? "!border-brand-300 !bg-brand-50 !text-brand-700" : ""}`} onClick={() => { setConnectionMode((mode) => !mode); setConnectionSource(null); }}><Link2 className="h-3.5 w-3.5" />连线模式 {connectionMode ? "开启" : "关闭"}</button>
         {connectionMode && <span className="text-xs text-brand-600">{connectionSource ? `源节点 ${connectionSource} → 请选择目标节点` : "点击源节点，再点击目标节点"}</span>}
-        {validation && <span className={`ml-auto text-xs font-medium ${validation.valid ? "text-emerald-700" : "text-rose-700"}`}>{validation.valid ? "DAG valid" : validation.errors.join(" · ")}</span>}
+        {validation && <span className={`ml-auto text-xs font-medium ${validation.valid ? "text-emerald-700" : "text-rose-700"}`}>{validation.valid ? "DAG 校验通过" : validation.errors.join(" · ")}</span>}
       </div>
 
-      {compilePreview && <div className="surface-card flex flex-wrap items-center gap-1.5 px-3 py-2">
-        <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Compile Preview</span>
+      {compilePreview && <div className="flex flex-wrap items-center gap-1.5 px-3 py-2">
+        <span className="mr-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">编译预览</span>
         <span className="rounded-full bg-zinc-100 px-2 py-1 text-[10px] text-zinc-600">拓扑层 {compilePreview.topological_layers.length}</span>
-        <span className="rounded-full bg-indigo-50 px-2 py-1 text-[10px] text-indigo-700">并行 fan-out 组 {compilePreview.parallel_groups.length}</span>
+        <span className="rounded-full bg-indigo-50 px-2 py-1 text-[10px] text-indigo-700">并行组 {compilePreview.parallel_groups.length}</span>
         <span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] text-amber-700">条件路由 {compilePreview.conditional_routers.length}</span>
         {compilePreview.template_warnings.map((warning, index) => <span key={`${warning}-${index}`} className="rounded-full bg-amber-50 px-2 py-1 text-[10px] text-amber-700 ring-1 ring-inset ring-amber-200" title={warning}>template warning · {warning}</span>)}
       </div>}
+
+      </div>
 
       {jsonOpen && (
         <div className="surface-card p-4">
@@ -731,7 +734,7 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
       )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div tabIndex={0} role="region" aria-label="工作流画布" className="relative h-[480px] overflow-auto rounded-xl border border-zinc-200/80 bg-[#f6f8fc] xl:col-span-9">
+        <div tabIndex={0} role="region" aria-label="工作流画布" className="relative h-[480px] overflow-auto rounded-xl border border-zinc-200/80 bg-zinc-50 xl:col-span-9">
           {hasTakenEdges && <div className="pointer-events-none sticky left-3 top-3 z-20 float-right mr-3 flex gap-2 rounded-lg border border-zinc-200 bg-white/95 px-2.5 py-1.5 text-[9px] shadow-sm backdrop-blur"><span className="flex items-center gap-1 text-emerald-700"><span className="h-0.5 w-4 bg-emerald-500" />已执行路径</span><span className="flex items-center gap-1 text-zinc-400"><span className="w-4 border-t border-dashed border-zinc-300" />未命中分支</span></div>}
           <div className="relative" style={{ width: canvasWidth, height: canvasHeight, backgroundImage: "radial-gradient(circle, #d4d4d8 1px, transparent 1px)", backgroundSize: "20px 20px" }}>
             <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}>
@@ -760,7 +763,7 @@ export const WorkflowCanvasPage: React.FC<WorkflowCanvasPageProps> = ({ onRefres
                   <g key={edge.id} className="pointer-events-auto cursor-pointer" onClick={(event) => { event.stopPropagation(); setSelection({ kind: "edge", id: edge.id }); }}>
                     <path d={path} fill="none" stroke="transparent" strokeWidth="16" />
                     <path d={path} fill="none" stroke={stroke} strokeWidth={hasTakenEdges ? (taken ? 2.6 : 1.7) : (selected ? 2.5 : 1.7)} strokeDasharray={hasTakenEdges && !taken ? "5 4" : undefined} markerEnd={`url(#${marker})`} className="transition-colors" />
-                    {label && <g transform={`translate(${(x1 + x2) / 2 - 55} ${(y1 + y2) / 2 - 12})`}><rect width="110" height="23" rx="11.5" fill={selected ? "var(--tint)" : "#ffffff"} stroke={selected ? "#99bdfa" : (hasTakenEdges && taken ? "#a7f3d0" : "#e4e4e7")} /><text x="55" y="15" textAnchor="middle" fontSize="10" fill={selected ? "var(--accent)" : (hasTakenEdges && taken ? "#047857" : "#71717a")}>{label.length > 22 ? `${label.slice(0, 22)}…` : label}</text></g>}
+                    {label && <g transform={`translate(${(x1 + x2) / 2 - 55} ${(y1 + y2) / 2 - 12})`}><rect width="110" height="23" rx="11.5" fill={selected ? "var(--tint)" : "#ffffff"} stroke={selected ? "#c1b4ff" : (hasTakenEdges && taken ? "#a7f3d0" : "#e4e4e7")} /><text x="55" y="15" textAnchor="middle" fontSize="10" fill={selected ? "var(--accent)" : (hasTakenEdges && taken ? "#047857" : "#71717a")}>{label.length > 22 ? `${label.slice(0, 22)}…` : label}</text></g>}
                   </g>
                 );
               })}

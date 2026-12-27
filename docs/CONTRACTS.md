@@ -60,9 +60,11 @@ Owner: Lead Agent
 ### `app/providers/llm.py`
 - `LLMProvider(db: Database | None = None)`:
   - Seeds default prompts & per-agent model configs (`planner`, `analyzer`, `reviewer`, `rag`, `supervisor`, `reporter`, `coach`, `memory`, `skill_runner`, `reranker`).
-  - `complete(agent_code: str, user_prompt: str, system_prompt: str | None = None, prompt_code: str | None = None, task_id: str | None = None, force_model: str | None = None, simulate_failure_models: set[str] | None = None) -> dict[str, Any]`
+  - `complete(agent_code: str, user_prompt: str, system_prompt: str | None = None, prompt_code: str | None = None, task_id: str | None = None, force_model: str | None = None, simulate_failure_models: set[str] | None = None, ab_seed: str | None = None, local_response: str | None = None) -> dict[str, Any]`
     - Resolves active prompt version, agent model config, A/B traffic split (`A` vs `B`), automatic fallback chain, records full `llm_traces` row with token counts & estimated cost USD.
-  - Prompt CRUD (`create_prompt_version`, `list_prompts`, `activate_prompt_version`), Agent config CRUD (`get_agent_configs`, `update_agent_config`), Traces & analytics (`list_traces`, `get_observability_summary`).
+  - `test_model(model: str)` checks exactly one route, returning the requested ID and latency without writing to the trace table.
+  - `llm_protocols.py` maps OpenAI Chat Completions and Anthropic Messages to non-empty text. Missing credentials, upstream HTTP errors, and unusable output enter the existing fallback chain during normal completions.
+  - Prompt CRUD (`create_prompt_version`, `list_prompts`, `activate_prompt_version`), Agent config CRUD (`list_agent_configs`, `update_agent_config`), Traces & analytics (`list_traces`, `get_observability_summary`).
 
 ### `app/providers/mcp.py`
 - `McpService(db: Database | None = None)`:
@@ -111,6 +113,7 @@ Owner: Kimi Code (Task 2)
 ## Module 4: Multi-Agent System, Memory, Benchmarks, LangGraph & Visual Workflow Compiler
 Owner: Lead Agent
 - `app/agents/`: `project_analyzer.py`, `code_reviewer.py`, `rag_agent.py`, `memory_agent.py`, `learning_coach.py`, `orchestrator_nodes.py` (`planner`, `supervisor`, `reporter`).
+- `app/agents/collaboration.py` validates role order, tool assignments, and supervisor actions. `app/agents/evidence_tools.py` limits lookups to task-specific evidence and the caller's knowledge collection.
 - `app/graphs/multi_agent_graph.py`: Real LangGraph `StateGraph` for `pr_review`, `onboarding`, `architecture_governance` integrated with Harness Runtime (checkpoint + human approval pause/resume + retry).
 - `app/graphs/workflow_compiler.py`: Validates and compiles visual Workflow JSON (`nodes` & `edges` with conditional branches, parallel fan-out, input/output mapping `{{node.key}}`, skill nodes executing as `workflow_runner`, RAG nodes, MCP nodes, agent nodes, human approval gates) into an executable **LangGraph** `StateGraph`!
 - `app/benchmarks/engine.py`: Runs RAG (Gold Set Recall@K, Precision@K, MRR, Chunk Hit), LLM, Workflow, MCP, and Multi-Agent benchmarks.

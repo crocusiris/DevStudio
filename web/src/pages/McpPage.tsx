@@ -8,7 +8,7 @@ export const McpPage: React.FC = () => {
   const [logs, setLogs] = useState<Array<Record<string, any>>>([]);
   const [selectedServerId, setSelectedServerId] = useState<string>("");
   const [invokeToolName, setInvokeToolName] = useState<string>("");
-  const [invokeArgs, setInvokeArgs] = useState<string>('{"path": "/home/Projects/DevStudio", "max_depth": 1}');
+  const [invokeArgs, setInvokeArgs] = useState<string>('{"path": ".", "max_depth": 1}');
   const [invokeResult, setInvokeResult] = useState<Record<string, any> | null>(null);
 
   // Add server form

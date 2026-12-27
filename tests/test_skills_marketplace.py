@@ -428,3 +428,13 @@ def test_uninstall_marks_package_and_disables_only_its_skills(services: Any) -> 
         services.registry.invoke_skill("code_complexity_audit", "skill_console", {"code": "pass"})
     stored = next(item for item in services.marketplace.list_installed() if item["package_code"] == "code_quality_scanner")
     assert stored["status"] == "uninstalled"
+
+
+def test_skill_model_dependencies_accept_bare_ids_and_explicit_routes(services: Any) -> None:
+    services.llm.update_agent_config(
+        "reviewer", "anthropic:review", ["openai:backup"], ab_enabled=True, ab_variant_model="openai:variant",
+    )
+    required = ["review", "anthropic:review", "backup", "variant", "openai:review"]
+    services.registry.register_skill(prompt_spec(dependencies={"llm_models": required}))
+    checks = services.registry.check_dependencies("contract_prompt")["checks"]["llm_models"]
+    assert checks == {model: model != "openai:review" for model in required}

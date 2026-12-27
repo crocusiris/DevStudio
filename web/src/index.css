@@ -3,12 +3,12 @@
 @tailwind utilities;
 
 :root {
-  --shell: #edf3fb;
-  --accent: #155bc9;
-  --tint: #d9e8ff;
-  --text: #17263e;
-  --muted: #53637b;
-  --line: #d0d6e0;
+  --shell: #f7f8fb;
+  --accent: #6442e8;
+  --tint: #ede9ff;
+  --text: #191d2f;
+  --muted: #62687c;
+  --line: #e2e4eb;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
@@ -27,6 +27,9 @@
     line-height: 1.55;
   }
 
+  svg.lucide { flex-shrink: 0; stroke-width: 1.8; }
+  input, textarea, select { min-width: 0; accent-color: var(--accent); }
+  button:disabled { cursor: not-allowed; }
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
@@ -39,7 +42,15 @@
 }
 
 @layer components {
+  .wordmark {
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 22px;
+    font-weight: 750;
+    letter-spacing: -0.9px;
+  }
   .surface-card {
+    min-width: 0;
+    box-shadow: 0 2px 4px rgb(39 40 74 / 0.025);
     @apply rounded-2xl border border-zinc-200 bg-white;
   }
   .pressable {
@@ -49,6 +60,7 @@
     transform: scale(0.98);
   }
   .btn-primary {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 2px 4px rgb(54 27 151 / .13);
     @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:pointer-events-none disabled:opacity-50 pressable;
   }
   .btn-secondary {
@@ -61,15 +73,15 @@
     @apply w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/15;
   }
   .rail-link {
-    @apply flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-zinc-600 pressable;
+    @apply flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-zinc-600 pressable;
   }
   .rail-link:hover {
-    @apply bg-white/80 text-zinc-900;
+    @apply bg-zinc-50 text-zinc-900;
   }
   .rail-link[aria-current="page"] {
-    background: var(--tint);
-    color: #154da4;
-    font-weight: 500;
+    background: #f0edff;
+    color: #5737d5;
+    font-weight: 600;
   }
   .status-pill {
     @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
@@ -88,5 +100,59 @@ dialog::backdrop {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+@layer components {
+  .workflow-choice {
+    @apply relative flex min-h-[126px] cursor-pointer flex-col justify-center overflow-hidden rounded-2xl border border-zinc-200 bg-white p-5 text-left transition-colors hover:border-brand-300;
+    container-type: inline-size;
+  }
+  .workflow-choice:has(:checked) {
+    @apply border-brand-500 bg-brand-50;
+    box-shadow: inset 0 0 0 .5px var(--accent);
+  }
+  .workflow-choice:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .workflow-art {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: min(45cqw, 142px);
+    pointer-events: none;
+  }
+  .mode-tab {
+    @apply relative inline-flex items-center gap-2 pb-0.5 text-sm font-medium text-zinc-500 transition-colors hover:text-brand-700;
+  }
+  .mode-tab[aria-pressed=true] {
+    @apply font-semibold text-brand-700;
+  }
+  .mode-tab[aria-pressed=true]::after {
+    content: "";
+    @apply absolute -bottom-2 left-0 right-0 h-0.5 rounded bg-brand-600;
+  }
+  .diff-editor {
+    @apply relative overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-500/10;
+  }
+  .diff-editor textarea {
+    @apply block min-h-44 w-full resize-y bg-transparent p-4 pb-10 font-mono text-[13px] leading-6 outline-none placeholder:text-zinc-500;
+  }
+  .diff-editor textarea, .diff-preview {
+    height: clamp(180px, 22vh, 300px);
+    tab-size: 4;
+  }
+  @container (max-width: 276px) {
+    .workflow-art { width: 95px; right: -4px; }
+  }
+  @container (max-width: 221px) {
+    .workflow-art { display: none; }
+  }
+  @media (max-width: 767px) {
+    .workflow-choice { @apply min-h-[84px] px-4 py-3; }
+    .workflow-art { width: 100px; right: 5px; }
+    .diff-editor textarea, .diff-preview { min-height: 130px; height: 17vh; }
   }
 }

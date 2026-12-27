@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+import logging
+from concurrent.futures import Future
+from threading import BoundedSemaphore, Thread
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 
-from app.api.container import get_container
+from app.api.container import ServiceContainer, get_container
 from app.schemas.models import (
     ApprovalDecisionRequest,
     CoachChatRequest,
@@ -17,6 +20,9 @@ from app.schemas.models import (
 )
 
 router = APIRouter(prefix="/api", tags=["system-projects-tasks"])
+logger = logging.getLogger(__name__)
+_background_slots = BoundedSemaphore(4)
+_SSE_KEEPALIVE_SECONDS = 15
 
 
 @router.get("/system/status")
@@ -60,8 +66,40 @@ def scan_project(project_id: str) -> dict[str, Any]:
 
 
 # ---------- Tasks & Business Workflows ----------
-@router.post("/tasks")
-def start_task(req: TaskStartRequest) -> dict[str, Any]:
+def _start_in_background(container: ServiceContainer, params: dict[str, Any]) -> dict[str, Any]:
+    # Admission precedes task creation. The worker owns the same Harness lock
+    # as a synchronous request, including while it publishes the initial record.
+    slots = _background_slots
+    if not slots.acquire(blocking=False):
+        raise HTTPException(status_code=503, detail="后台任务已满，请稍后重试。", headers={"Retry-After": "2"})
+    started: Future[dict[str, Any]] = Future()
+
+    def run() -> None:
+        try:
+            container.orchestrator.start_task(**params, on_started=started.set_result)
+        except Exception as exc:
+            if not started.done():
+                started.set_exception(exc)
+            else:
+                # Normal node failures are recorded by the orchestrator. If the
+                # worker itself fails, recover any task left without its lock.
+                logger.exception("Background task %s interrupted", started.result()["id"])
+                container.harness.recover_interrupted()
+        finally:
+            slots.release()
+            if not started.done():
+                started.set_exception(RuntimeError("Task exited without publishing its initial record"))
+
+    try:
+        Thread(target=run, name="devstudio-task", daemon=False).start()
+    except RuntimeError as exc:
+        slots.release()
+        raise HTTPException(status_code=503, detail="无法启动后台任务，请稍后重试。") from exc
+    return started.result()
+
+
+@router.post("/tasks", responses={202: {"description": "Background task started"}})
+def start_task(req: TaskStartRequest, response: Response, background: bool = False) -> dict[str, Any]:
     c = get_container()
     try:
         repo_path = c.resolve_repo_path(req.project_id, req.repo_path)
@@ -82,7 +120,7 @@ def start_task(req: TaskStartRequest) -> dict[str, Any]:
         "focus_areas": req.focus_areas,
         **req.extra,
     }
-    return c.orchestrator.start_task(
+    params = dict(
         workflow_type=req.workflow_type,
         title=title,
         repo_path=repo_path,
@@ -94,6 +132,10 @@ def start_task(req: TaskStartRequest) -> dict[str, Any]:
         require_approval=req.require_approval,
         input_payload=payload,
     )
+    if background:
+        response.status_code = 202
+        return _start_in_background(c, params)
+    return c.orchestrator.start_task(**params)
 
 
 @router.get("/tasks")
@@ -115,26 +157,55 @@ def get_task(task_id: str) -> dict[str, Any]:
 
 
 @router.get("/tasks/{task_id}/events/stream")
-async def stream_task_events(task_id: str) -> StreamingResponse:
-    c = get_container()
-    task = c.harness.get_task(task_id)
-    if not task:
+def stream_task_events(
+    task_id: str,
+    last_event_id: Annotated[int, Header(alias="Last-Event-ID", ge=0, le=2**63 - 1)] = 0,
+) -> StreamingResponse:
+    harness = get_container().harness
+
+    def read_batch(after: int) -> tuple[str, list[dict[str, Any]]]:
+        # Pin status and the last sequence in one snapshot. An approval or
+        # retry may resume the graph before the events are read.
+        row = harness.db.fetchone(
+            """SELECT status, (SELECT MAX(seq) FROM harness_events WHERE task_id = t.id) AS last_seq
+               FROM harness_tasks t WHERE t.id = ?""",
+            (task_id,),
+        )
+        if not row:
+            return "", []
+        if (row["last_seq"] or 0) <= after:
+            return row["status"], []
+        events = harness.events.list_events(task_id, after_seq=after)
+        return row["status"], [event for event in events if event["seq"] <= row["last_seq"]]
+
+    initial = read_batch(last_event_id)
+    if not initial[0]:
         raise HTTPException(status_code=404, detail="Task not found")
 
     async def event_gen():
-        last_seq = 0
-        for _ in range(15):
-            events = c.harness.events.list_events(task_id, after_seq=last_seq)
+        last_seq = last_event_id
+        status, events = initial
+        now = asyncio.get_running_loop().time
+        last_send = now()
+        while status:
             for evt in events:
                 last_seq = evt["seq"]
-                yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
-            cur = c.harness.get_task(task_id)
-            if cur and cur["status"] in {"completed", "failed", "rejected", "waiting_approval"}:
-                yield f"event: status\ndata: {json.dumps({'status': cur['status']}, ensure_ascii=False)}\n\n"
-                break
+                yield f"id: {last_seq}\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n"
+                last_send = now()
+            if status in {"completed", "failed", "rejected", "waiting_approval"}:
+                yield f"event: status\ndata: {json.dumps({'status': status})}\n\n"
+                return
+            if now() - last_send >= _SSE_KEEPALIVE_SECONDS:
+                yield ": keepalive\n\n"
+                last_send = now()
             await asyncio.sleep(0.25)
+            status, events = await asyncio.to_thread(read_batch, last_seq)
 
-    return StreamingResponse(event_gen(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/tasks/{task_id}/approval")

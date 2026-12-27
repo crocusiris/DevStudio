@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 const pages = [
-  ["工作台", "今天要处理哪一个仓库？"],
+  ["工作台", "新建任务"],
   ["任务与审核", "任务与审核"],
   ["工作流画布", "工作流画布"],
   ["RAG 知识库", "RAG 知识库"],
@@ -9,7 +9,7 @@ const pages = [
   ["Skill 与沙箱", "Skill 与沙箱"],
   ["插件市场", "插件市场"],
   ["MCP 工具", "MCP 工具"],
-  ["LLM 可观测", "LLM 可观测"],
+  ["模型设置", "模型设置"],
   ["Benchmark 评测", "Benchmark 评测"],
 ] as const;
 
@@ -73,9 +73,20 @@ test("pr review, approval, rejection, and retry stay consistent", async ({ page 
   await page.getByRole("button", { name: "填入高风险示例" }).click();
   await page.getByRole("button", { name: "开始审查" }).click();
   await expect(page.getByText("下一步：人工审批")).toBeVisible();
+  const panel = page.getByRole("region", { name: "智能体协作" });
+  await expect(panel.getByText("复核意见", { exact: true })).toBeVisible();
+  await expect(panel.getByText("提出质疑", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: /查看更早/ }).click();
+  await expect(panel.getByText("任务分派", { exact: true })).toBeVisible();
+  await panel.locator("summary").filter({ hasText: "查看依据" }).first().click();
+  await expect(panel.getByText("变更文件 app/config.py", { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "批准并继续" }).click();
   await expect(page.getByText("审批通过，任务已恢复执行")).toBeVisible();
   await expect(page.locator("article").first()).toBeVisible();
+  await page.getByRole("button", { name: "重新生成报告" }).click();
+  await expect(page.locator("article")).toHaveCount(2);
+  await expect(panel.getByText("生成报告", { exact: true })).toHaveCount(1);
+  await expect(panel.getByText("提出质疑", { exact: true })).toHaveCount(1);
 
   await page.getByRole("button", { name: "开始审查" }).click();
   await expect(page.getByText("下一步：人工审批")).toBeVisible();
@@ -137,19 +148,25 @@ test("canvas, rag, memory, skills, market, mcp, llm, and benchmark can run", asy
   await expect(page.getByText(/local|docker/i).first()).toBeVisible();
 
   await page.getByRole("button", { name: "插件市场", exact: true }).click();
-  await page.getByRole("button", { name: "预览" }).first().click();
-  await expect(page.getByText(/预览|valid|校验/i).first()).toBeVisible();
+  await page.getByRole("button", { name: "预览", exact: true }).first().click();
+  await expect(page.getByText("Contract validation passed")).toBeVisible();
+  await page.getByRole("button", { name: /预览源码示例包/ }).click();
+  await expect(page.getByText("External Diff Security Guard", { exact: true })).toBeVisible();
+  await expect(page.getByText("Contract validation passed")).toBeVisible();
 
   await page.getByRole("button", { name: "MCP 工具", exact: true }).click();
   await expect(page.getByRole("button", { name: "执行 MCP 工具调用" })).toBeVisible();
 
-  await page.getByRole("button", { name: "LLM 可观测", exact: true }).click();
+  await page.getByRole("button", { name: "模型设置", exact: true }).click();
   await expect(page.getByRole("button", { name: /保存/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Benchmark 评测", exact: true }).click();
   await page.getByRole("button", { name: "加载默认切分 Gold Set" }).click();
   await page.getByRole("button", { name: "运行 Benchmark" }).click();
   await expect(page.getByText(/Recall|recall|MRR/i).first()).toBeVisible();
+  await page.getByLabel("评测套件").selectOption("multi_agent");
+  await page.getByRole("button", { name: "运行 Benchmark" }).click();
+  await expect(page.getByRole("region", { name: "智能体协作评测" }).getByText("报告收录上游意见")).toBeVisible();
 });
 
 test("mobile navigation opens as a drawer", async ({ page }) => {
@@ -158,4 +175,48 @@ test("mobile navigation opens as a drawer", async ({ page }) => {
   await page.getByRole("button", { name: "打开导航菜单" }).click();
   await page.getByRole("dialog", { name: "导航菜单" }).getByRole("button", { name: /任务与审核/ }).click();
   await expect(page.getByRole("heading", { name: "任务与审核" })).toBeVisible();
+});
+
+test("model routes persist across protocol changes and connection tests never fall back", async ({ page }) => {
+  await page.goto("/");
+  const open = () => page.getByRole("button", { name: "模型设置", exact: true }).click();
+  await open();
+  await page.getByText("本地分析", { exact: true }).click();
+  await page.getByRole("button", { name: "测试连接" }).click();
+  await expect(page.getByRole("status")).toContainText("未使用回退模型");
+  await page.getByText("Anthropic", { exact: true }).click();
+  await page.getByLabel("主模型").fill("test-model");
+  await page.getByRole("button", { name: "测试连接" }).click();
+  await expect(page.getByRole("alert")).toContainText("missing API key");
+  await page.getByLabel("回退模型").fill("openai:second, local-heuristic-v1");
+  await page.getByRole("button", { name: "保存路由" }).click();
+  await expect(page.getByRole("status")).toContainText("已保存 reviewer");
+  await page.reload();
+  await open();
+  await expect(page.getByRole("radio", { name: /Anthropic/ })).toBeChecked();
+  await expect(page.getByLabel("主模型")).toHaveValue("test-model");
+  await expect(page.getByLabel("回退模型")).toHaveValue("openai:second, local-heuristic-v1");
+  await page.getByText("OpenAI", { exact: true }).click();
+  await page.getByLabel("主模型").fill("other-model");
+  await page.getByRole("button", { name: "保存路由" }).click();
+  await expect(page.getByText("当前模型 · openai:other-model")).toBeVisible();
+  await page.getByText("本地分析", { exact: true }).click();
+  await page.getByLabel("回退模型").fill("local-heuristic-v1");
+  await page.getByRole("button", { name: "保存路由" }).click();
+  await expect(page.getByRole("status")).toContainText("已保存 reviewer");
+});
+
+test("branch comparison ignores the imported patch without clearing the draft", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByLabel("目标项目")).not.toHaveValue("");
+  await page.getByLabel("导入 Diff 文件").setInputFiles({ name: "example.patch", mimeType: "text/plain", buffer: Buffer.from("example patch") });
+  await expect(page.getByLabel("变更内容")).toHaveValue("example patch");
+  await page.getByRole("button", { name: "分支对比" }).click();
+  await page.getByLabel("基准分支").fill("HEAD");
+  const submitted = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/api/tasks?background=true"));
+  await page.getByRole("button", { name: "开始审查" }).click();
+  expect((await submitted).postDataJSON()).toMatchObject({ diff_text: "", base_branch: "HEAD", target_branch: "HEAD" });
+  await expect(page.getByText("在任务页打开")).toBeVisible();
+  await page.getByRole("button", { name: "粘贴 Diff" }).click();
+  await expect(page.getByLabel("变更内容")).toHaveValue("example patch");
 });

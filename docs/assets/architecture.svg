@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="522" viewBox="0 0 1024 522" role="img" aria-labelledby="title desc">
+  <title id="title">DevStudio 系统架构</title>
+  <desc id="desc">工作台与脚本通过 FastAPI 提交任务。LangGraph 编排工作流，Harness 管理事件、检查点和审批。任务可以调用模型、检索项目知识或使用外部工具。数据保存在 SQLite，可选用 pgvector 做向量检索。</desc>
+  <defs>
+    <linearGradient id="runtime" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#f1edff"/><stop offset="1" stop-color="#eaefff"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#8676d2"/>
+    </marker>
+    <style>
+      text {font-family:Inter,Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#20233e;font-size:21px;font-weight:600}
+      .note {font-size:17px;font-weight:400;fill:#505970}
+      .tile {fill:#fff;stroke:#d7dcea;stroke-width:1.5}
+      .line {stroke:#8676d2;fill:none;stroke-width:2;stroke-linejoin:round;marker-end:url(#arrow)}
+      .icon {stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs>
+
+  <rect width="1024" height="522" rx="22" fill="#f7f8fc"/>
+  <!-- 客户端与接口 -->
+  <rect class="tile" x="24" y="23" width="272" height="84" rx="13"/>
+  <rect class="tile" x="356" y="23" width="312" height="84" rx="13"/>
+  <rect class="tile" x="728" y="23" width="272" height="84" rx="13"/>
+  <g class="icon" color="#6044cf" transform="translate(70 51)">
+    <rect x="0" y="1" width="30" height="25" rx="4"/>
+    <path d="M0 9h30M6 5h.1M11 5h.1M10 9v17"/>
+  </g>
+  <text x="117" y="73">React 工作台</text>
+  <g text-anchor="middle">
+    <text x="512" y="58">FastAPI</text>
+    <text class="note" x="512" y="86">REST 接口 · SSE 事件流</text>
+  </g>
+  <g class="icon" color="#6044cf" transform="translate(774 51)">
+    <rect x="0" y="1" width="30" height="25" rx="4"/>
+    <path d="m6 8 6 5-6 5m10 0h7"/>
+  </g>
+  <text x="821" y="73">脚本与外部应用</text>
+  <path class="line" d="M296 65h55"/>
+  <path class="line" d="M728 65h-55"/>
+  <path class="line" d="M512 107v38"/>
+
+  <!-- 业务工作流与运行时 -->
+  <rect x="24" y="150" width="976" height="110" rx="14" fill="url(#runtime)" stroke="#c8bdf8" stroke-width="1.5"/>
+  <g class="icon" color="#6946db" transform="translate(82 184)">
+    <rect width="15" height="12" x="14" y="0" rx="3"/>
+    <rect width="15" height="12" x="0" y="29" rx="3"/>
+    <rect width="15" height="12" x="28" y="29" rx="3"/>
+    <path d="M21.5 12v9M7.5 29v-8h28v8"/>
+  </g>
+  <text x="152" y="198">LangGraph 工作流编排</text>
+  <text class="note" x="152" y="229">内置多智能体任务 · 自定义工作流</text>
+  <path class="line" d="M478 197h68"/>
+  <path class="line" d="M546 213h-68"/>
+  <g class="icon" color="#4566da" transform="translate(608 184)">
+    <path d="M2 20h9l5-10 9 22 5-12h11"/>
+    <path d="M5 12a18 18 0 0 1 33 0M5 29a18 18 0 0 0 33 0"/>
+  </g>
+  <text x="678" y="198">Harness 任务运行时</text>
+  <text class="note" x="678" y="229">事件记录 · 检查点 · 审批与恢复</text>
+  <path class="line" d="M512 260v44"/>
+  <path class="line" d="M512 283H188a8 8 0 0 0-8 8v13"/>
+  <path class="line" d="M512 283h324a8 8 0 0 1 8 8v13"/>
+
+  <!-- 共享服务 -->
+  <rect class="tile" x="24" y="309" width="312" height="103" rx="13"/>
+  <rect class="tile" x="356" y="309" width="312" height="103" rx="13"/>
+  <rect class="tile" x="688" y="309" width="312" height="103" rx="13"/>
+  <g class="icon" color="#704ce9" transform="translate(109 333)">
+    <path d="M12 0C11 8 8 11 0 12c8 1 11 4 12 12 1-8 4-11 12-12C16 11 13 8 12 0ZM23 0v6m-3-3h6"/>
+  </g>
+  <text x="150" y="353">模型路由</text>
+  <g class="icon" color="#008779" transform="translate(442 333)">
+    <path d="M13 4Q7 0 0 2v19q7-2 13 2 6-4 13-2V2q-7-2-13 2v19"/>
+  </g>
+  <text x="481" y="353">项目知识</text>
+  <g class="icon" color="#3a68d1" transform="translate(760 333)">
+    <path d="m7 5-7 7 7 7m13-14 7 7-7 7M16 1l-5 22"/>
+  </g>
+  <text x="800" y="353">工具与扩展</text>
+  <g text-anchor="middle">
+    <text class="note" x="180" y="388">本地规则 · OpenAI · Anthropic</text>
+    <text class="note" x="512" y="388">混合检索 · 团队记忆</text>
+    <text class="note" x="844" y="388">技能 · MCP 工具 · 插件</text>
+  </g>
+
+  <!-- 持久化 -->
+  <rect x="24" y="434" width="976" height="65" rx="12" fill="#e9ecf5"/>
+  <g class="icon" color="#505b79" transform="translate(111 452)">
+    <ellipse cx="13" cy="5" rx="12" ry="4"/>
+    <path d="M1 5v19a12 4 0 0 0 24 0V5M1 14.5a12 4 0 0 0 24 0"/>
+  </g>
+  <text x="155" y="474">SQLite</text>
+  <text class="note" x="243" y="473">任务、审批记录、报告与知识库</text>
+  <path stroke="#c1c9db" stroke-width="1.5" d="M552 450v33"/>
+  <text x="620" y="474">pgvector</text>
+  <text class="note" x="729" y="473">可选的向量索引</text>
+</svg>

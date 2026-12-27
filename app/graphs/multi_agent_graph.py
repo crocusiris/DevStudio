@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.code_reviewer import CodeReviewer
+from app.agents.collaboration import (
+    ROLE_CODES, WORKERS, agent_message, assignment_for, baseline_plan, handoff, model_info,
+)
+from app.agents.evidence_tools import execute_tool
 from app.agents.learning_coach import LearningCoach
 from app.agents.memory_agent import MemoryService
 from app.agents.orchestrator_nodes import PlannerAgent, ReporterAgent, SupervisorAgent
@@ -12,6 +18,10 @@ from app.agents.project_analyzer import ProjectAnalyzer
 from app.agents.rag_agent import RagAgent
 from app.harness.runtime import HarnessRuntime
 from app.providers.llm import LLMProvider
+
+
+WORKER_KEYS = {"analyzer": "analysis", "reviewer": "review", "rag_agent": "rag_result", "onboarding": "onboarding"}
+OUTPUT_KEYS = {**WORKER_KEYS, "planner": "plan", "supervisor": "supervision", "reporter": "report"}
 
 
 class MultiAgentState(TypedDict, total=False):
@@ -38,6 +48,11 @@ class MultiAgentState(TypedDict, total=False):
     paused_for_approval: bool
     report: dict[str, Any]
     completed_nodes: list[str]
+    next_role: str
+    round: int
+    messages: list[dict[str, Any]]
+    tool_results: list[dict[str, Any]]
+    unresolved: bool
 
 
 class MultiAgentOrchestrator:
@@ -74,242 +89,191 @@ class MultiAgentOrchestrator:
         self.supervisor = SupervisorAgent(llm_provider, policy_engine=harness.policy)
         self.reporter = ReporterAgent(llm_provider)
 
+    def _run_worker(self, role: str, state: MultiAgentState) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        inp = state["input_payload"]
+        tid = state["task_id"]
+        context = handoff(state, role)
+        if role == "analyzer":
+            result = self.analyzer.analyze(
+                repo_path=state["repo_path"], team_standards=inp.get("team_standards"),
+                focus_areas=inp.get("focus_areas"), task_id=tid, context=context,
+            )
+            return result, result["llm_synthesis"], {
+                "total_files": result["summary"]["total_files"], "findings": len(result["findings"]),
+                "risk_score": result["summary"]["risk_score"],
+            }
+        if role == "reviewer":
+            result = self.reviewer.review(
+                repo_path=state["repo_path"], diff_text=inp.get("diff_text", ""),
+                base_branch=inp.get("base_branch", "main"), target_branch=inp.get("target_branch", "HEAD"),
+                task_id=tid, context=context,
+            )
+            summary = result["llm_review"] or result.get("diff_error") or "没有可审查的变更。"
+            return result, summary, {
+                "verdict": result["verdict"], "risk_score": result["risk_score"],
+                "findings": len(result["findings"]), "test_gaps": len(result["test_gaps"]),
+            }
+        if role == "onboarding":
+            result = self.coach.build_onboarding_kit(
+                repo_path=state["repo_path"], learning_goal=inp.get("learning_goal") or "理解系统架构与核心模块",
+                experience_level=inp.get("experience_level", "mid"), analysis=state["analysis"],
+                task_id=tid, context=context,
+            )
+            return result, result["architecture_tour"], {
+                "handbook_modules": len(result["module_handbook"]), "phases": len(result["learning_plan"]),
+            }
+        if state["workflow_type"] == "pr_review":
+            symbols = state.get("review", {}).get("changed_symbols", [])
+            query = "PR review standards risks " + " ".join((symbols or inp.get("team_standards") or [])[:6])
+        elif state["workflow_type"] == "onboarding":
+            query = inp.get("learning_goal") or "system architecture onboarding overview"
+        else:
+            query = "architecture governance standards " + " ".join(inp.get("focus_areas", []))
+        result = self.rag_agent.run(
+            query=query, collection=state["collection"], actor=state["actor"],
+            memory_scope_type=state["memory_scope_type"], memory_scope_id=state["memory_scope_id"],
+            top_k=5, task_id=tid, context=context,
+        )
+        return result, result["synthesis"], {"hits": len(result["hits"]), "memories": len(result["memories"])}
+
+    def _respond_to_challenge(self, role: str, state: MultiAgentState) -> dict[str, Any]:
+        # Re-examine the original, immutable findings. Never re-read a branch that may
+        # have moved while an approval or an external model request was pending.
+        challenge = state["supervision"]
+        findings = state.get("review", {}).get("findings", []) + state["analysis"].get("findings", [])
+        evidence = [{"title": f["title"], "recommendation": f["recommendation"]} for f in findings[:8]]
+        prompt = (
+            f"请复核你此前的意见并回应以下问题。引证具体依据，说明应修正或保留哪些结论。\n"
+            f"问题：{challenge['question']}\n原始发现：{evidence}" + handoff(state, role)
+        )
+        insufficient = "缺少支持进一步判断的证据，建议人工核查。"
+        local = insufficient
+        review = state.get("review", {})
+        critical = [f for f in review.get("findings", []) if f["severity"] == "critical"]
+        cycles = state["analysis"]["dependency_graph"]["cycles"]
+        if role == "reviewer" and critical:
+            issue = critical[0]
+            local = (f"复核 {issue['file']} 的 {issue['id']}，确认存在严重风险。"
+                     f"需验证 {len(review['impacted_callers'])} 个潜在调用方并核对 {len(review['test_gaps'])} 处测试缺口。"
+                     + issue["recommendation"])
+        elif role == "analyzer" and cycles:
+            local = "确认依赖环 " + " → ".join(cycles[0]) + "。建议先将共享接口提取到独立模块。"
+        result = self.llm.complete(ROLE_CODES.get(role, role), prompt, task_id=state["task_id"], local_response=local)
+        return {"summary": result["content"], "unresolved": result["content"] == insufficient, **model_info(result)}
+
     def _build_graph(self, start_from: str = "planner", current: dict[str, str] | None = None):
         current = current if current is not None else {"node": start_from}
         builder = StateGraph(MultiAgentState)
 
+        def finish(
+            state: MultiAgentState, message: dict[str, Any], next_role: str,
+            payload: dict[str, Any], tool_request: dict[str, Any] | None = None,
+        ) -> MultiAgentState:
+            role = message["role"]
+            state["messages"] = [*state.get("messages", []), message]
+            state["completed_nodes"] = [*state["completed_nodes"], role]
+            state["next_role"] = next_role
+            tool = None
+            if tool_request and tool_request.get("tool"):
+                tool = execute_tool(tool_request["tool"], state, tool_request.get("query", ""), self.rag)
+                tool.update(role=role, round=message["round"])
+                state["tool_results"] = [*state.get("tool_results", []), tool]
+            self.harness.record_node_completion(
+                state["task_id"], role, state, payload, next_nodes=[next_role],
+                agent_message=message, agent_tool=tool,
+            )
+            return state
+
         def node_planner(state: MultiAgentState) -> MultiAgentState:
-            tid = state["task_id"]
-            self.harness.events.append(tid, "node_entered", node_name="planner", actor=state.get("actor", "system"))
-            plan = self.planner.plan(
-                workflow_type=state["workflow_type"],
-                title=state["title"],
-                input_payload=state.get("input_payload", {}),
-                task_id=tid,
-            )
-            completed = list(state.get("completed_nodes", [])) + ["planner"]
-            new_state = {**state, "plan": plan, "completed_nodes": completed}
-            self.harness.record_node_completion(
-                tid,
-                "planner",
-                new_state,
-                {"steps": plan["steps"], "trace_id": plan["llm_trace_id"]},
-                next_nodes=["analyzer"],
-            )
-            return new_state
+            plan = self.planner.plan(state["workflow_type"], state["title"], state["input_payload"], state["task_id"])
+            roles = [job["role"] for job in plan["assignments"]]
+            message = agent_message(state, "planner", plan, plan["rationale"], "plan", roles + ["supervisor", "reporter"])
+            message["assignments"] = plan["assignments"]
+            return finish({**state, "plan": plan}, message, roles[0],
+                          {"steps": plan["steps"], "trace_id": plan["llm_trace_id"]})
 
-        def node_analyzer(state: MultiAgentState) -> MultiAgentState:
-            tid = state["task_id"]
-            self.harness.events.append(tid, "node_entered", node_name="analyzer")
-            inp = state.get("input_payload", {})
-            analysis = self.analyzer.analyze(
-                repo_path=state.get("repo_path", "."),
-                team_standards=inp.get("team_standards"),
-                focus_areas=inp.get("focus_areas"),
-                task_id=tid,
-            )
-            completed = list(state.get("completed_nodes", [])) + ["analyzer"]
-            new_state = {**state, "analysis": analysis, "completed_nodes": completed}
-            self.harness.record_node_completion(
-                tid,
-                "analyzer",
-                new_state,
-                {
-                    "total_files": analysis["summary"]["total_files"],
-                    "findings": len(analysis["findings"]),
-                    "risk_score": analysis["summary"]["risk_score"],
-                },
-            )
-            return new_state
-
-        def node_reviewer(state: MultiAgentState) -> MultiAgentState:
-            tid = state["task_id"]
-            self.harness.events.append(tid, "node_entered", node_name="reviewer")
-            inp = state.get("input_payload", {})
-            review = self.reviewer.review(
-                repo_path=state.get("repo_path", "."),
-                diff_text=inp.get("diff_text", ""),
-                base_branch=inp.get("base_branch", "main"),
-                target_branch=inp.get("target_branch", "HEAD"),
-                task_id=tid,
-            )
-            completed = list(state.get("completed_nodes", [])) + ["reviewer"]
-            new_state = {**state, "review": review, "completed_nodes": completed}
-            self.harness.record_node_completion(
-                tid,
-                "reviewer",
-                new_state,
-                {
-                    "verdict": review["verdict"],
-                    "risk_score": review["risk_score"],
-                    "findings": len(review["findings"]),
-                    "test_gaps": len(review["test_gaps"]),
-                },
-            )
-            return new_state
-
-        def node_rag_agent(state: MultiAgentState) -> MultiAgentState:
-            tid = state["task_id"]
-            self.harness.events.append(tid, "node_entered", node_name="rag_agent")
-            wf = state["workflow_type"]
-            inp = state.get("input_payload", {})
-            if wf == "pr_review":
-                syms = (state.get("review") or {}).get("changed_symbols", [])
-                query = f"PR review standards risks {' '.join(syms[:6])}"
-            elif wf == "onboarding":
-                query = inp.get("learning_goal", "system architecture onboarding overview")
-            else:
-                query = f"architecture governance standards {' '.join(inp.get('focus_areas', []))}"
-            rag_res = self.rag_agent.run(
-                query=query,
-                collection=state.get("collection", "default"),
-                actor=state.get("actor", "*"),
-                memory_scope_type=state.get("memory_scope_type", "project"),
-                memory_scope_id=state.get("memory_scope_id", "default"),
-                top_k=5,
-                task_id=tid,
-            )
-            completed = list(state.get("completed_nodes", [])) + ["rag_agent"]
-            new_state = {**state, "rag_result": rag_res, "completed_nodes": completed}
-            self.harness.record_node_completion(
-                tid,
-                "rag_agent",
-                new_state,
-                {"hits": len(rag_res["hits"]), "memories": len(rag_res["memories"])},
-            )
-            return new_state
-
-        def node_onboarding(state: MultiAgentState) -> MultiAgentState:
-            tid = state["task_id"]
-            self.harness.events.append(tid, "node_entered", node_name="onboarding")
-            inp = state.get("input_payload", {})
-            kit = self.coach.build_onboarding_kit(
-                repo_path=state.get("repo_path", "."),
-                learning_goal=inp.get("learning_goal", "Understand architecture and core modules"),
-                experience_level=inp.get("experience_level", "mid"),
-                analysis=state.get("analysis"),
-                task_id=tid,
-            )
-            completed = list(state.get("completed_nodes", [])) + ["onboarding"]
-            new_state = {**state, "onboarding": kit, "completed_nodes": completed}
-            self.harness.record_node_completion(
-                tid,
-                "onboarding",
-                new_state,
-                {"handbook_modules": len(kit["module_handbook"]), "phases": len(kit["learning_plan"])},
-            )
-            return new_state
+        def worker(role: str, state: MultiAgentState) -> MultiAgentState:
+            if state["round"] > 1:
+                response = self._respond_to_challenge(role, state)
+                message = agent_message(state, role, response, response["summary"], "opinion", ["supervisor", "reporter"])
+                return finish({**state, "unresolved": response["unresolved"]}, message, "supervisor",
+                              {"revision": True, "trace_id": message["trace_id"]})
+            result, summary, payload = self._run_worker(role, state)
+            order = [job["role"] for job in state["plan"]["assignments"]]
+            recipients = order[order.index(role) + 1:] + ["supervisor", "reporter"]
+            message = agent_message(state, role, result, summary, "opinion", recipients)
+            updated = {**state, WORKER_KEYS[role]: result}
+            return finish(updated, message, recipients[0], payload, assignment_for(state, role))
 
         def node_supervisor(state: MultiAgentState) -> MultiAgentState:
-            tid = state["task_id"]
-            self.harness.events.append(tid, "node_entered", node_name="supervisor")
-            sup = self.supervisor.supervise(
-                workflow_type=state["workflow_type"],
-                require_approval=bool(state.get("require_approval", False)),
-                analysis=state.get("analysis"),
-                review=state.get("review"),
-                rag_result=state.get("rag_result"),
-                task_id=tid,
-            )
-            completed = list(state.get("completed_nodes", [])) + ["supervisor"]
-            self.harness.events.append(
-                tid,
-                "policy_checked",
-                node_name="supervisor",
-                payload=sup["policy_decision"],
-            )
-            new_state = {**state, "supervision": sup, "completed_nodes": completed}
-            self.harness.record_node_completion(
-                tid,
-                "supervisor",
-                new_state,
-                {"risk_score": sup["risk_score"], "requires_approval": sup["requires_approval"]},
-            )
-            return new_state
+            sup = self.supervisor.supervise(state)
+            revising = sup["action"] == "revise"
+            self.harness.events.append(state["task_id"], "policy_checked", node_name="supervisor",
+                                       payload=sup["policy_decision"])
+            updated = {**state, "supervision": sup}
+            if revising:
+                next_role = sup["target"]
+                updated["round"] = state["round"] + 1
+                message = agent_message(state, "supervisor", sup, sup["summary"] + " " + sup["question"],
+                                        "challenge", [next_role, "reporter"])
+            else:
+                next_role = "approval_gate" if sup["requires_approval"] else "reporter"
+                message = agent_message(state, "supervisor", sup, sup["summary"], "decision", ["reporter"])
+            return finish(updated, message, next_role, {
+                "risk_score": sup["risk_score"], "requires_approval": sup["requires_approval"], "action": sup["action"],
+            }, sup if revising else None)
 
         def node_approval_gate(state: MultiAgentState) -> MultiAgentState:
-            tid = state["task_id"]
-            sup = state.get("supervision") or {}
-            reasons = sup.get("policy_decision", {}).get("reasons") or ["Human approval requested before finalizing report."]
-            new_state = {**state, "paused_for_approval": True}
+            sup = state["supervision"]
+            reasons = sup["policy_decision"]["reasons"] or ["报告生成前需要人工审批。"]
+            paused = {**state, "paused_for_approval": True, "next_role": "reporter"}
             self.harness.request_approval(
-                task_id=tid,
-                node_name="approval_gate",
-                reason="; ".join(reasons),
-                state=dict(new_state),
-                requested_payload={
-                    "workflow_type": state["workflow_type"],
-                    "risk_score": sup.get("risk_score", 0.0),
-                    "total_findings": sup.get("total_findings", 0),
-                },
+                task_id=state["task_id"], node_name="approval_gate",
+                reason=sup.get("approval_reason") or "；".join(reasons), state=paused,
+                requested_payload={"workflow_type": state["workflow_type"], "risk_score": sup["risk_score"],
+                                   "total_findings": sup["total_findings"]},
                 next_nodes=["reporter"],
             )
-            return new_state
+            return paused
 
         def node_reporter(state: MultiAgentState) -> MultiAgentState:
-            tid = state["task_id"]
-            self.harness.events.append(tid, "node_entered", node_name="reporter")
-            rep = self.reporter.build_report(dict(state), task_id=tid)
-            completed = list(state.get("completed_nodes", [])) + ["reporter"]
-            return {**state, "report": rep, "paused_for_approval": False, "completed_nodes": completed}
+            self._check_report_ready(state)
+            rep = self.reporter.build_report(dict(state), task_id=state["task_id"])
+            message = agent_message(state, "reporter", rep, rep["summary"], "report", [])
+            return {**state, "report": rep, "paused_for_approval": False, "next_role": "",
+                    "messages": [*state.get("messages", []), message],
+                    "completed_nodes": [*state["completed_nodes"], "reporter"]}
 
         def track(name: str, fn):
             def wrapped(state: MultiAgentState) -> MultiAgentState:
                 current["node"] = name
+                self.harness.events.append(state["task_id"], "node_entered", node_name=name,
+                                           actor=state.get("actor", "system"), payload={"round": state["round"]})
                 return fn(state)
             return wrapped
 
-        builder.add_node("planner", track("planner", node_planner))
-        builder.add_node("analyzer", track("analyzer", node_analyzer))
-        builder.add_node("reviewer", track("reviewer", node_reviewer))
-        builder.add_node("rag_agent", track("rag_agent", node_rag_agent))
         # LangGraph 0.3 reserves state keys such as "onboarding" for channels.
-        builder.add_node("learning_step", track("onboarding", node_onboarding))
+        routes = {role: "learning_step" if role == "onboarding" else role for role in WORKER_KEYS}
+        builder.add_node("planner", track("planner", node_planner))
+        for role, node in routes.items():
+            builder.add_node(node, track(role, partial(worker, role)))
         builder.add_node("supervisor", track("supervisor", node_supervisor))
         builder.add_node("approval_gate", track("approval_gate", node_approval_gate))
         builder.add_node("reporter", track("reporter", node_reporter))
+        builder.add_edge(START, routes.get(start_from, start_from))
 
-        builder.add_edge(START, "learning_step" if start_from == "onboarding" else start_from)
-        builder.add_edge("planner", "analyzer")
+        def next_node(state: MultiAgentState) -> str:
+            return state["next_role"]
 
-        def after_analyzer(state: MultiAgentState) -> str:
-            if state["workflow_type"] == "pr_review":
-                return "reviewer"
-            return "rag_agent"
-
-        builder.add_conditional_edges(
-            "analyzer",
-            after_analyzer,
-            {"reviewer": "reviewer", "rag_agent": "rag_agent"},
-        )
-        builder.add_edge("reviewer", "rag_agent")
-
-        def after_rag(state: MultiAgentState) -> str:
-            if state["workflow_type"] == "onboarding":
-                return "onboarding"
-            return "supervisor"
-
-        builder.add_conditional_edges(
-            "rag_agent",
-            after_rag,
-            {"onboarding": "learning_step", "supervisor": "supervisor"},
-        )
-        builder.add_edge("learning_step", "supervisor")
-
-        def after_supervisor(state: MultiAgentState) -> str:
-            sup = state.get("supervision") or {}
-            if sup.get("requires_approval") and state.get("approval_status") != "approved":
-                return "approval_gate"
-            return "reporter"
-
-        builder.add_conditional_edges(
-            "supervisor",
-            after_supervisor,
-            {"approval_gate": "approval_gate", "reporter": "reporter"},
-        )
+        builder.add_conditional_edges("planner", next_node, routes)
+        for role, node in routes.items():
+            others = {key: val for key, val in routes.items() if key != role}
+            builder.add_conditional_edges(node, next_node, {**others, "supervisor": "supervisor"})
+        builder.add_conditional_edges("supervisor", next_node, {
+            **routes, "approval_gate": "approval_gate", "reporter": "reporter",
+        })
         builder.add_edge("approval_gate", END)
         builder.add_edge("reporter", END)
-
         return builder.compile()
 
     def start_task(
@@ -324,6 +288,7 @@ class MultiAgentOrchestrator:
         memory_scope_id: str = "default",
         require_approval: bool = False,
         input_payload: dict[str, Any] | None = None,
+        on_started: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         with self.harness.execution() as task_id:
             task, ctx = self.harness.create_task(
@@ -339,6 +304,8 @@ class MultiAgentOrchestrator:
                 require_approval=require_approval,
                 input_payload=input_payload,
             )
+            if on_started is not None:
+                on_started(task)
             init_state: MultiAgentState = {
                 "task_id": ctx.task_id,
                 "workflow_type": workflow_type,
@@ -379,6 +346,32 @@ class MultiAgentOrchestrator:
             start_from = next_nodes[0] if next_nodes else "reporter"
             return self._run_graph(task_id, state, start_from=start_from)
 
+    @staticmethod
+    def _check_report_ready(state: MultiAgentState) -> None:
+        supervision = state.get("supervision")
+        if not supervision or supervision.get("action") == "revise":
+            raise ValueError("A final supervisor decision is required before publishing")
+        if (state.get("require_approval") or supervision.get("requires_approval")) and state.get("approval_status") != "approved":
+            raise ValueError("Report requires human approval")
+
+    @staticmethod
+    def _rewind(state: MultiAgentState, target: str) -> None:
+        """Keep the dependency prefix only. Earlier attempts remain in the event log."""
+        roles = [item["role"] for item in state.get("plan", {}).get("assignments", [])]
+        order = ["planner", *(roles or WORKERS[state["workflow_type"]]), "supervisor", "reporter"]
+        prefix = order[:order.index(target)]
+        if not set(prefix).issubset(state.get("completed_nodes", [])):
+            raise ValueError("Retry cannot skip unfinished nodes")
+        for role in order[len(prefix):]:
+            state.pop(OUTPUT_KEYS[role], None)
+        for key in ("approval_status", "approval_reviewer", "approval_comment"):
+            state.pop(key, None)
+        state["round"] = 1
+        state["unresolved"] = False
+        state["completed_nodes"] = prefix
+        for name in ("messages", "tool_results"):
+            state[name] = [item for item in state.get(name, []) if item["role"] in prefix and item["round"] == 1]
+
     def retry_task(self, task_id: str, node_name: str | None = None, actor: str = "developer") -> dict[str, Any]:
         with self.harness.execution(task_id):
             task = self.harness.get_task(task_id)
@@ -400,21 +393,23 @@ class MultiAgentOrchestrator:
                     state[key] = live[key]
             if not state:
                 raise ValueError("Task has no resumable state")
-            allowed = {
-                "pr_review": {"planner", "analyzer", "reviewer", "rag_agent", "supervisor", "reporter"},
-                "onboarding": {"planner", "analyzer", "rag_agent", "onboarding", "supervisor", "reporter"},
-                "architecture_governance": {"planner", "analyzer", "rag_agent", "supervisor", "reporter"},
-            }.get(task.get("workflow_type"), set())
-            if node_name:
-                target = node_name
-            elif task.get("status") == "failed":
-                target = task.get("pending_node") or cp.get("node_name") or "planner"
-            else:
-                target = "reporter"
+            allowed = {"planner", "supervisor", "reporter", *WORKERS[task["workflow_type"]]}
+            failed_node = task.get("pending_node") if task["status"] == "failed" else None
+            if failed_node == "approval_gate":
+                allowed.add("approval_gate")
+            target = node_name or failed_node or "reporter"
             if target not in allowed:
                 raise ValueError(f"Node '{target}' cannot be retried for this workflow")
-            self.harness.record_retry(task_id, target, actor=actor)
-            self.harness.update_state(task_id, state=state, status="running", pending_node=None, error=None)
+            if target == "reporter":
+                self._check_report_ready(state)
+                state.pop("report", None)
+                state["messages"] = [m for m in state.get("messages", []) if m["role"] != "reporter"]
+                state["completed_nodes"] = [n for n in state.get("completed_nodes", []) if n != "reporter"]
+            elif target != failed_node:
+                self._rewind(state, target)
+            state["paused_for_approval"] = False
+            state["next_role"] = target
+            self.harness.begin_retry(task_id, target, state, actor)
             return self._run_graph(task_id, state, start_from=target)
 
     def _publish_report(self, task_id: str, state: MultiAgentState) -> None:
@@ -432,6 +427,9 @@ class MultiAgentOrchestrator:
                 conn=conn,
             )
             self.harness.events.append_in_transaction(
+                conn, task_id, "agent_message", node_name="reporter", payload=state["messages"][-1],
+            )
+            self.harness.events.append_in_transaction(
                 conn, task_id, "artifact_created", node_name="reporter",
                 payload={"artifact_id": art["id"], "title": art["title"]},
             )
@@ -443,12 +441,22 @@ class MultiAgentOrchestrator:
     def _run_graph(self, task_id: str, state: MultiAgentState, start_from: str) -> dict[str, Any]:
         current = {"node": start_from}
         try:
+            state.setdefault("round", 1)
+            state.setdefault("input_payload", {})
+            if start_from != "planner" and not state.get("plan", {}).get("assignments"):
+                # Checkpoints from pre-collaboration builds contain only static steps.
+                state["plan"] = baseline_plan(state["workflow_type"], {}).model_dump()
             graph = self._build_graph(start_from=start_from, current=current)
             final_state = graph.invoke(state)
             if not final_state.get("paused_for_approval"):
                 self._publish_report(task_id, final_state)
         except Exception as exc:
             latest = self.harness.get_task(task_id) or {}
-            checkpoint_state = dict((latest.get("checkpoint") or {}).get("state") or state)
-            self.harness.fail_task(task_id, checkpoint_state, error=str(exc), node_name=current["node"])
+            # A node can raise after its transaction committed. Respect the durable
+            # handoff and never overwrite a pending approval or a published report.
+            if latest.get("status") != "running":
+                return latest
+            checkpoint_state = dict(latest.get("state") or state)
+            pending = checkpoint_state.get("next_role") or current["node"]
+            self.harness.fail_task(task_id, checkpoint_state, error=str(exc), node_name=pending)
         return self.harness.get_task(task_id) or {}

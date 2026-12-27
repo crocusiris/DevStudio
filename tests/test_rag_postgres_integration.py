@@ -118,6 +118,25 @@ def test_pgvector_hybrid_search_versioning_and_acl(pg_service: RagService) -> No
         service.delete_collection(collection)
 
 
+def test_pgvector_agent_queries_allow_partial_terms_within_task_permissions(pg_service: RagService) -> None:
+    from app.agents.evidence_tools import execute_tool
+
+    collection = f"agent_{uuid.uuid4().hex}"
+    state = {"title": "检查支付模块和 AccessGate", "actor": "alice", "collection": collection}
+    try:
+        pg_service.ingest_document(collection, "guide.md", "支付模块变更需要审批。", allowed_principals=["alice"])
+        pg_service.ingest_document(collection, "guard.py", "class AccessGate: pass", allowed_principals=["alice"])
+        pg_service.ingest_document(collection, "private.md", "支付规范 AccessGate", allowed_principals=["bob"])
+        for query, source in (("支付规范", "guide.md"), ("How does AccessGate check permissions?", "guard.py")):
+            assert pg_service.search(collection, query, actor="alice")["backend"] == "pgvector"
+            result = execute_tool("knowledge_search", state, query, pg_service)
+            assert len(result["evidence"]) == 1
+            assert result["evidence"][0].startswith(source + " · ")
+            assert not execute_tool("knowledge_search", {**state, "actor": "carol"}, query, pg_service)["evidence"]
+    finally:
+        pg_service.delete_collection(collection)
+
+
 def test_memory_expiry_refresh_and_delete_with_mirror_outage(
     pg_service: RagService, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

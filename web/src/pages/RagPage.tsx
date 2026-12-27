@@ -268,7 +268,7 @@ export const RagPage: React.FC = () => {
                 value={dirPath}
                 onChange={(e) => setDirPath(e.target.value)}
                 className="input-field font-mono text-xs"
-                placeholder="/home/Projects/DevStudio/docs"
+                placeholder="/path/to/repo/docs"
               />
               <button type="button" onClick={handleIngestDir} disabled={busy} className="btn-secondary shrink-0">
                 导入目录

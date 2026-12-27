@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from app.agents.collaboration import model_info
 from app.agents.memory_agent import MemoryService
 from app.agents.project_analyzer import ProjectAnalyzer
 from app.providers.llm import LLMProvider
@@ -30,6 +31,7 @@ class LearningCoach:
         experience_level: str = "mid",
         analysis: dict[str, Any] | None = None,
         task_id: str | None = None,
+        context: str = "",
     ) -> dict[str, Any]:
         proj = analysis or self.analyzer.analyze(repo_path, task_id=task_id)
         modules = proj.get("modules", [])
@@ -94,7 +96,10 @@ class LearningCoach:
             f"Learning Goal: {learning_goal} (level={experience_level})\n"
             f"Modules: {[h['module'] + ': ' + h['role'] for h in handbook[:8]]}"
         )
-        llm_res = self.llm.complete("coach", prompt, task_id=task_id)
+        first = "、".join(m["module"] for m in handbook[:3])
+        local = f"围绕「{learning_goal[:100]}」安排了 {len(learning_plan)} 个阶段。"
+        local += f"建议先阅读 {first}，再跟踪一次完整调用。" if first else "未扫描到模块，请检查项目路径。"
+        llm_res = self.llm.complete("coach", prompt + context, task_id=task_id, local_response=local)
 
         return {
             "repo_name": proj["repo_name"],
@@ -104,7 +109,7 @@ class LearningCoach:
             "module_handbook": handbook,
             "learning_plan": learning_plan,
             "follow_up_questions": follow_up_questions,
-            "llm_trace_id": llm_res["trace_id"],
+            **model_info(llm_res),
         }
 
     def ask(

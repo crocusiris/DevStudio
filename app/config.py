@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from pathlib import Path
-from pydantic import AliasChoices, Field
+from typing import Literal
+
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,12 +29,23 @@ class Settings(BaseSettings):
     pgvector_dsn: str = Field(default="", validation_alias=_env_aliases("PGVECTOR_DSN"))
     test_pgvector: bool = Field(default=False, validation_alias=_env_aliases("TEST_PGVECTOR"))
 
-    # LLM Provider
-    llm_api_key: str = Field(default="", validation_alias=_env_aliases("LLM_API_KEY"))
-    llm_base_url: str = Field(default="https://api.openai.com/v1", validation_alias=_env_aliases("LLM_BASE_URL"))
+    # Bare model IDs use this protocol. Each explicit connection owns its credentials.
+    llm_provider: Literal["openai", "anthropic"] = Field(default="openai", validation_alias=_env_aliases("LLM_PROVIDER"))
+    openai_api_key: str = Field(default="", repr=False, validation_alias=_env_aliases("OPENAI_API_KEY"))
+    openai_base_url: str = Field(default="", validation_alias=_env_aliases("OPENAI_BASE_URL"))
+    anthropic_api_key: str = Field(default="", repr=False, validation_alias=_env_aliases("ANTHROPIC_API_KEY"))
+    anthropic_base_url: str = Field(default="", validation_alias=_env_aliases("ANTHROPIC_BASE_URL"))
+    anthropic_version: str = Field(default="2023-06-01", validation_alias=_env_aliases("ANTHROPIC_VERSION"))
+    llm_api_key: str = Field(default="", repr=False, validation_alias=_env_aliases("LLM_API_KEY"))
+    llm_base_url: str = Field(default="", validation_alias=_env_aliases("LLM_BASE_URL"))
     llm_default_model: str = Field(default="local-heuristic-v1", validation_alias=_env_aliases("LLM_DEFAULT_MODEL"))
     llm_fallback_model: str = Field(default="local-heuristic-v1", validation_alias=_env_aliases("LLM_FALLBACK_MODEL"))
     llm_timeout_seconds: float = Field(default=30.0, validation_alias=_env_aliases("LLM_TIMEOUT_SECONDS"))
+
+    @field_validator("llm_provider", mode="before")
+    @classmethod
+    def normalize_provider(cls, value: str) -> str:
+        return value.strip().lower()
 
     # Embeddings & RAG
     embedding_api_key: str = Field(default="", validation_alias=_env_aliases("EMBEDDING_API_KEY"))

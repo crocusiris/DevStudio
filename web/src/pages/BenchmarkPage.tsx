@@ -88,6 +88,7 @@ export const BenchmarkPage: React.FC = () => {
   };
 
   const ragMetrics = latestRun?.summary?.rag;
+  const team = latestRun?.summary?.multi_agent;
 
   return (
     <div className="space-y-5">
@@ -104,7 +105,7 @@ export const BenchmarkPage: React.FC = () => {
               <option value="llm">LLM (Fallback & Trace)</option>
               <option value="workflow">Workflow (LangGraph 编译)</option>
               <option value="mcp">MCP (工具发现与调用)</option>
-              <option value="multi_agent">Multi-Agent (全链路)</option>
+              <option value="multi_agent">多智能体协作</option>
               <option value="all">全量 5 维评测 (All)</option>
             </select>
           </div>
@@ -127,6 +128,22 @@ export const BenchmarkPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {Array.isArray(team?.roles) && (
+        <section aria-label="智能体协作评测" className="surface-card grid grid-cols-2 gap-4 p-5 sm:grid-cols-4">
+          {[
+            ["参与角色", team.roles.length],
+            ["报告收录上游意见", `${team.messages_in_report} / ${team.upstream_messages}`],
+            ["发起复核", team.challenges],
+            ["工具调用", team.tool_calls],
+          ].map(([title, value]) => (
+            <div key={title}>
+              <div className="text-xs text-zinc-600">{title}</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums">{value}</div>
+            </div>
+          ))}
+        </section>
+      )}
 
       {/* RAG Metrics Spotlight */}
       {ragMetrics && (

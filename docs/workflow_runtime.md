@@ -13,6 +13,8 @@ Visual workflows created on the frontend canvas are persisted as structured JSON
 
 Each pending approval can be decided once. SQLite serializes decisions across workers and commits the task state and audit events together. Clients should send the approval ID displayed during review, especially for workflows with multiple approval nodes.
 
+When a parallel step contains a human approval node, the runtime saves the merged output of previous steps and the full list of nodes waiting to run. It requests one approval at a time in definition order. Only after all approvals for that step are granted do the waiting branches run together. A rejection stops the run before any node in that step executes. This checkpoint also works after a worker restart. Older checkpoints without a saved list resume at the original approval node.
+
 Back up the SQLite database before upgrading. On first startup the unique event index is created. If an older task has duplicate sequence numbers, its events are renumbered from 1 in sequence order, with insertion order breaking ties. Event IDs and payloads are preserved. Reload affected timelines. Historical decisions and artifacts still require manual review.
 
 ## Recovery and workflow snapshots

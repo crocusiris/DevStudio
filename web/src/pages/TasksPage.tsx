@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, RefreshCw, RotateCcw, X } from "lucide-react";
+import { AgentCollaboration } from "../components/AgentCollaboration";
+import { useLiveTask } from "../hooks/useLiveTask";
 import { api } from "../api/client";
 import type { HarnessApproval, TaskRecord } from "../types/api";
 
@@ -8,7 +10,7 @@ interface TasksPageProps {
   onRefreshStatus: () => void;
 }
 
-type StatusFilter = "all" | "waiting_approval" | "completed" | "failed" | "rejected";
+type StatusFilter = "all" | TaskRecord["status"];
 
 const statusLabels: Record<TaskRecord["status"], string> = {
   pending: "等待中",
@@ -48,7 +50,8 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [workflowFilter, setWorkflowFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(initialId ?? null);
-  const [selected, setSelected] = useState<TaskRecord | null>(null);
+  const [detail, setSelected] = useState<TaskRecord | null>(null);
+  const selected = detail?.id === selectedId ? detail : null;
   const [reviewer, setReviewer] = useState("tech-lead");
   const [comment, setComment] = useState("");
   const [retryNode, setRetryNode] = useState("reporter");
@@ -97,29 +100,27 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
       setSelected(null);
       return;
     }
-    let cancelled = false;
-    api.getTask(selectedId)
+    const controller = new AbortController();
+    setSelected(current => current?.id === selectedId ? current : null);
+    setComment("");
+    api.getTask(selectedId, controller.signal)
       .then((task) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setSelected(task);
         setRetryNode(task.status === "failed" ? task.pending_node || "reporter" : "reporter");
         setEventsOpen(false);
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : "任务详情加载失败");
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "任务详情加载失败");
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [selectedId]);
 
-  useEffect(() => {
-    if (!selected || !["pending", "running"].includes(selected.status)) return;
-    const timer = window.setInterval(() => {
-      api.getTask(selected.id).then(setSelected).catch(() => undefined);
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [selected?.id, selected?.status]);
+  const unreachable = useLiveTask(selected, setSelected, record => {
+    if (record.status === "failed") setRetryNode(record.pending_node || "reporter");
+    void loadTasks();
+    onRefreshStatus();
+  });
 
   const inspectApproval = async (approval: HarnessApproval) => {
     setSelectedId(approval.task_id);
@@ -130,10 +131,11 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
     setBusy(true);
     setError(null);
     try {
-      setSelected(await api.decideApproval(selected.id, {
+      const updated = await api.decideApproval(selected.id, {
         approval_id: selected.approvals?.find(a => a.status === "pending")?.id,
         decision, reviewer, comment,
-      }));
+      });
+      setSelected(current => current?.id === updated.id ? updated : current);
       setComment("");
       await loadTasks();
       onRefreshStatus();
@@ -149,7 +151,8 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
     setBusy(true);
     setError(null);
     try {
-      setSelected(await api.retryTask(selected.id, { node_name: retryNode || undefined, actor: "developer" }));
+      const updated = await api.retryTask(selected.id, { node_name: retryNode || undefined, actor: "developer" });
+      setSelected(current => current?.id === updated.id ? updated : current);
       await loadTasks();
       onRefreshStatus();
     } catch (reason) {
@@ -159,7 +162,8 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
     }
   };
 
-  const canRetry = selected?.status === "failed" || selected?.status === "completed";
+  const canRetry = selected?.workflow_type !== "custom_workflow"
+    && (selected?.status === "failed" || selected?.status === "completed");
 
   return (
     <div className="space-y-5">
@@ -169,7 +173,13 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-xs font-medium text-zinc-500">状态
             <select className="input-field mt-1 !w-40 !py-1.5" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}>
-              <option value="all">全部状态</option><option value="waiting_approval">待人工审批</option><option value="completed">已完成</option><option value="failed">失败</option><option value="rejected">已拒绝</option>
+              <option value="all">全部状态</option>
+              <option value="pending">等待中</option>
+              <option value="running">执行中</option>
+              <option value="waiting_approval">待人工审批</option>
+              <option value="completed">已完成</option>
+              <option value="failed">失败</option>
+              <option value="rejected">已拒绝</option>
             </select>
           </label>
           <label className="text-xs font-medium text-zinc-500">工作流
@@ -196,15 +206,15 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         <section className="xl:col-span-4">
-          <div className="overflow-hidden rounded-2xl border border-zinc-200">
+          <div className="surface-card overflow-hidden">
             <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
               <div className="text-sm font-semibold text-zinc-900">任务列表</div>
               <span className="text-xs text-zinc-400">{tasks.length} 条</span>
             </div>
-            <div className="max-h-[680px] overflow-y-auto">
+            <div className="max-h-64 overflow-y-auto xl:max-h-[680px]">
               {tasks.length === 0 && <div className="py-16 text-center text-sm text-zinc-400">当前筛选条件下没有任务</div>}
               {tasks.map((task) => (
-                <button type="button" key={task.id} onClick={() => setSelectedId(task.id)} className={`w-full border-b border-zinc-100 px-4 py-3 text-left last:border-0 ${selectedId === task.id ? "bg-brand-50" : "hover:bg-zinc-50"}`}>
+                <button type="button" key={task.id} onClick={() => setSelectedId(task.id)} className={`w-full border-b border-zinc-100 px-4 py-3 text-left last:border-0 ${selectedId === task.id ? "bg-brand-50 text-brand-800" : "hover:bg-zinc-50"}`}>
                   <div className="flex items-start justify-between gap-2">
                     <span className="text-sm font-medium text-zinc-900">{task.title}</span>
                     <span className={`status-pill shrink-0 ${statusStyle(task.status)}`}>{statusLabels[task.status]}</span>
@@ -219,7 +229,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
           </div>
         </section>
 
-        <section className="min-h-[420px] rounded-2xl border border-zinc-200 p-5 xl:col-span-8">
+        <section className="surface-card min-h-[420px] p-5 xl:col-span-8">
           {!selected ? (
             <div className="flex min-h-[320px] items-center justify-center text-sm text-zinc-400">选择一条任务，先看结论和下一步操作。</div>
           ) : (
@@ -232,6 +242,9 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
                 <div className="mt-1 text-sm text-zinc-500">{workflowLabel(selected.workflow_type)} · {selected.actor}</div>
                 <div className="mt-1 font-mono text-xs text-zinc-400">{selected.id}</div>
               </div>
+
+              {unreachable && <p role="status" className="text-sm text-amber-800">暂时无法同步任务进度，正在自动重试…</p>}
+              <AgentCollaboration key={selected.id} task={selected}/>
 
               {selected.status === "waiting_approval" && (
                 <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
@@ -248,7 +261,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ initialId, onRefreshStatus
                 </div>
               )}
 
-              {selected.error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{selected.error}。请确认失败节点后重试。</div>}
+              {selected.error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{selected.error}。{canRetry ? "请确认失败节点后重试。" : "请检查已执行节点的结果，再从画布发起新运行。"}</div>}
 
               {canRetry && (
                 <div className="flex flex-wrap items-end gap-2">

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.persistence.db import Database, from_json, get_db, new_id, to_json, utc_now_iso
+from app.providers.llm_protocols import split_route
 from app.skills.approvals import ApprovalService
 from app.skills.contracts import validate_payload_against_schema, validate_skill_contract
 from app.skills.permissions import compute_risk_level
@@ -500,7 +501,8 @@ class SkillRegistry:
                 models.update(config.get("fallback_models") or [])
                 if config.get("ab_variant_model"):
                     models.add(config["ab_variant_model"])
-            return models
+            # Existing plugin manifests declare bare model IDs, independent of transport.
+            return models | {split_route(model, "")[1] for model in models}
         except Exception:
             return set()
 

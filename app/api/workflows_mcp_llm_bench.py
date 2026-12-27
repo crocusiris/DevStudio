@@ -5,12 +5,14 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 
 from app.api.container import get_container
+from app.providers.llm_protocols import provider_status
 from app.schemas.models import (
     AgentModelConfigUpdate,
     BenchmarkRunRequest,
     McpServerCreate,
     McpToolApprovalRequest,
     McpToolInvokeRequest,
+    ModelTestRequest,
     PromptCreateRequest,
     WorkflowCreateRequest,
     WorkflowDefinition,
@@ -180,6 +182,19 @@ def list_mcp_logs(
 
 
 # ---------- LLM Observability & Governance ----------
+@router.get("/llm/providers")
+def llm_providers() -> dict[str, Any]:
+    return provider_status(get_container().settings)
+
+
+@router.post("/llm/test")
+def test_llm_model(req: ModelTestRequest) -> dict[str, Any]:
+    try:
+        return get_container().llm.test_model(req.model.strip())
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.get("/llm/prompts")
 def list_llm_prompts(agent_code: str | None = Query(default=None)) -> list[dict[str, Any]]:
     return get_container().llm.list_prompts(agent_code=agent_code)

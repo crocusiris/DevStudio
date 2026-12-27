@@ -136,8 +136,12 @@ class PromptCreateRequest(BaseModel):
     notes: str = ""
 
 
+class ModelTestRequest(BaseModel):
+    model: str = Field(pattern=r"\S", max_length=256)
+
+
 class AgentModelConfigUpdate(BaseModel):
-    primary_model: str
+    primary_model: str = Field(pattern=r"\S")
     fallback_models: list[str] = Field(default_factory=list)
     temperature: float = 0.2
     max_tokens: int = 2048

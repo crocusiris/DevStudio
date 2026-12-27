@@ -122,12 +122,15 @@ class HarnessRuntime:
                    AND event_type IN ('node_entered', 'task_resumed', 'node_retried')
                    ORDER BY seq DESC LIMIT 1""", (task_id,)
             ).fetchone()
+            state = from_json(task["state_json"], {})
             node = last["node_name"] if last else "planner"
             if task["workflow_type"] == "custom_workflow":
                 node = "workflow_runner"
             elif last and last["event_type"] == "task_resumed":
                 node = "reporter"
-            state = from_json(task["state_json"], {})
+            elif state.get("next_role"):
+                # A crash between two graph nodes must resume the saved handoff.
+                node = state["next_role"]
             if not state:
                 # The worker may have died in the planner before the first checkpoint.
                 state = from_json(task["context_json"], {})
@@ -277,8 +280,16 @@ class HarnessRuntime:
         state: dict[str, Any],
         payload: dict[str, Any],
         next_nodes: list[str] | None = None,
+        *,
+        agent_message: dict[str, Any] | None = None,
+        agent_tool: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         with self.db.transaction(immediate=True) as conn:
+            # Publish only handoffs that have a durable checkpoint.
+            if agent_message:
+                self.events.append_in_transaction(conn, task_id, "agent_message", node_name=node_name, payload=agent_message)
+            if agent_tool:
+                self.events.append_in_transaction(conn, task_id, "agent_tool", node_name=node_name, payload=agent_tool)
             self.events.append_in_transaction(conn, task_id, "node_completed", node_name=node_name, payload=payload)
             return self._save_checkpoint_in_transaction(conn, task_id, node_name, state, next_nodes, None)
 
@@ -293,8 +304,8 @@ class HarnessRuntime:
     ) -> dict[str, Any]:
         approval_id = new_id("apr")
         now = utc_now_iso()
-        self.save_checkpoint(task_id, node_name=node_name, state=state, next_nodes=next_nodes)
-        with self.db.transaction() as conn:
+        with self.db.transaction(immediate=True) as conn:
+            self._save_checkpoint_in_transaction(conn, task_id, node_name, state, next_nodes, None)
             conn.execute(
                 """
                 INSERT INTO harness_approvals
@@ -392,14 +403,21 @@ class HarnessRuntime:
             "decided_at": now,
         }
 
-    def record_retry(self, task_id: str, node_name: str, actor: str = "developer") -> None:
-        self.events.append(
-            task_id,
-            "node_retried",
-            node_name=node_name,
-            actor=actor,
-            payload={"retried_node": node_name},
-        )
+    def begin_retry(self, task_id: str, node_name: str, state: dict[str, Any], actor: str) -> None:
+        # Persist the rewound state before a retry can fail or the worker can exit.
+        with self.db.transaction(immediate=True) as conn:
+            # Handoffs and tools always form a prefix of the preceding attempt.
+            # Streaming clients can rewind that prefix without losing the audit log.
+            retained = len(state.get("messages", [])) + len(state.get("tool_results", []))
+            self.events.append_in_transaction(
+                conn, task_id, "node_retried", node_name=node_name, actor=actor,
+                payload={"retried_node": node_name, "retained_records": retained},
+            )
+            self._save_checkpoint_in_transaction(conn, task_id, node_name, state, [node_name], None)
+            conn.execute(
+                """UPDATE harness_tasks SET status = 'running', pending_node = NULL, error = NULL,
+                   completed_at = NULL WHERE id = ?""", (task_id,),
+            )
 
     def complete_task(self, task_id: str, state: dict[str, Any]) -> None:
         with self.db.transaction(immediate=True) as conn:
@@ -419,14 +437,17 @@ class HarnessRuntime:
         )
 
     def fail_task(self, task_id: str, state: dict[str, Any], error: str, node_name: str = "harness") -> None:
-        self.save_checkpoint(task_id, node_name=node_name, state=state)
-        self.update_state(task_id, state=state, status="failed", pending_node=node_name, error=error)
-        self.events.append(
-            task_id,
-            "task_failed",
-            node_name=node_name,
-            payload={"error": error},
-        )
+        with self.db.transaction(immediate=True) as conn:
+            self._save_checkpoint_in_transaction(conn, task_id, node_name, state, None, None)
+            now = utc_now_iso()
+            conn.execute(
+                """UPDATE harness_tasks SET status = 'failed', pending_node = ?, error = ?,
+                   updated_at = ?, completed_at = ? WHERE id = ?""",
+                (node_name, error, now, now, task_id),
+            )
+            self.events.append_in_transaction(
+                conn, task_id, "task_failed", node_name=node_name, payload={"error": error}
+            )
 
     def get_task(self, task_id: str) -> dict[str, Any] | None:
         row = self.db.fetchone("SELECT * FROM harness_tasks WHERE id = ?", (task_id,))

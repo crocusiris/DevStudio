@@ -3,6 +3,7 @@ import type {
   HarnessApproval,
   InstalledPackage,
   LlmAgentConfig,
+  LlmProviders,
   LlmPrompt,
   LlmTrace,
   MarketplaceCatalogItem,
@@ -56,7 +57,7 @@ export const api = {
 
   // Tasks & Business Workflows
   startTask: (body: Record<string, unknown>) =>
-    request<TaskRecord>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
+    request<TaskRecord>("/api/tasks?background=true", { method: "POST", body: JSON.stringify(body) }),
   listTasks: (params?: { status?: string; workflow_type?: string; summary?: boolean }) => {
     const q = new URLSearchParams();
     if (params?.status) q.set("status", params.status);
@@ -65,7 +66,7 @@ export const api = {
     const qs = q.toString();
     return request<TaskRecord[]>(`/api/tasks${qs ? `?${qs}` : ""}`);
   },
-  getTask: (id: string) => request<TaskRecord>(`/api/tasks/${id}`),
+  getTask: (id: string, signal?: AbortSignal) => request<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}`, { signal }),
   decideApproval: (taskId: string, body: { approval_id?: string; decision: "approved" | "rejected"; reviewer: string; comment: string }) =>
     request<TaskRecord>(`/api/tasks/${taskId}/approval`, { method: "POST", body: JSON.stringify(body) }),
   retryTask: (taskId: string, body: { node_name?: string; actor?: string }) =>
@@ -239,6 +240,10 @@ export const api = {
   listMcpLogs: () => request<Array<Record<string, any>>>("/api/mcp/logs"),
 
   // LLM Governance
+  getLlmProviders: () => request<LlmProviders>("/api/llm/providers"),
+  testLlmModel: (model: string) => request<{ model: string; latency_ms: number }>("/api/llm/test", {
+    method: "POST", body: JSON.stringify({ model }),
+  }),
   listLlmPrompts: () => request<LlmPrompt[]>("/api/llm/prompts"),
   createLlmPrompt: (body: {
     prompt_code: string;

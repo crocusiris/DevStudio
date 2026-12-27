@@ -11,6 +11,26 @@ except ImportError:
     Jsonb = None
 
 
+def _lexical_candidates(query: str) -> tuple[list[str], str]:
+    """Bound the extra terms used to find passages for natural-language questions."""
+    chinese = re.findall(r"[\u3400-\u9fff]+", query)
+    patterns = [f"%{word}%" for word in chinese]
+    # Keep an explicit phrase or exclusion intact.
+    if '"' in query or re.search(r"(?:^|\s)-\S", query):
+        return patterns[:32], ""
+    for word in chinese:
+        if len(word) > 2:
+            patterns.extend(f"%{word[i:i + 2]}%" for i in range(min(len(word) - 1, 32)))
+    terms = dict.fromkeys(
+        term for term in re.findall(r"[a-z0-9][a-z0-9_]+", query.lower())
+        if term not in {"or", "and", "not"}
+    )
+    # Short keyword searches such as "purple otter" need both words. Only
+    # expand longer questions where requiring every word loses useful hits.
+    partial = " OR ".join(list(terms)[:32]) if len(terms) >= 4 else ""
+    return list(dict.fromkeys(patterns))[:32], partial
+
+
 class PgVectorStore:
     def __init__(self, dsn: str, embedding_dim: int = 128, require_lexical_match: bool = True) -> None:
         if embedding_dim <= 0:
@@ -173,9 +193,12 @@ class PgVectorStore:
         # Hash collisions are not semantic evidence. Match the query terms before ranking.
         # English stemming handles singular/plural variants and common question words.
         language = "english" if self.require_lexical_match else "simple"
-        chinese_patterns = (
-            [f"%{term}%" for term in re.findall(r"[\u3400-\u9fff]+", query)]
-            if self.require_lexical_match else []
+        chinese_patterns, partial = _lexical_candidates(query) if self.require_lexical_match else ([], "")
+        # websearch_to_tsquery implicitly ANDs words. Also admit partial
+        # matches for the downstream reranker, with less weight than full hits.
+        partial_score = (
+            " + 0.1 * ts_rank_cd(to_tsvector('english', content), websearch_to_tsquery('english', %s))"
+            if partial else ""
         )
         lexical_filter = "WHERE lexical_score > 0" if self.require_lexical_match else ""
         sql = f"""
@@ -197,9 +220,9 @@ class PgVectorStore:
                            websearch_to_tsquery('{language}', %s)
                        ) + CASE
                            WHEN %s <> '' AND strpos(lower(content), lower(%s)) > 0 THEN 1.0
-                           WHEN content ILIKE ANY(%s::text[]) THEN 1.0
+                           WHEN content ILIKE ANY(%s::text[]) THEN 0.1
                            ELSE 0.0
-                       END AS lexical_score
+                       END{partial_score} AS lexical_score
                 FROM eligible e
             ),
             ranked AS (
@@ -236,6 +259,7 @@ class PgVectorStore:
                         query,
                         query,
                         chinese_patterns,
+                        *((partial,) if partial else ()),
                         top_k,
                     ),
                 )

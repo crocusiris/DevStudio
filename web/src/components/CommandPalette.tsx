@@ -22,7 +22,7 @@ const COMMANDS: PaletteCommand[] = [
   { id: "nav-skills", label: "Skill 插件与 Docker 沙箱", group: "能力管理", hint: "隔离审批、测试用例与版本回滚", page: "skills" },
   { id: "nav-mkt", label: "插件市场", group: "能力管理", hint: "6 类资源包与 SKILL.md 兼容安装", page: "marketplace" },
   { id: "nav-mcp", label: "MCP 工具管理", group: "能力管理", hint: "Server 发现、工具审批与调用日志", page: "mcp" },
-  { id: "nav-llm", label: "LLM 可观测与路由", group: "能力管理", hint: "Prompt 版本、Fallback、A/B 与 Trace", page: "llm" },
+  { id: "nav-llm", label: "模型设置与 LLM 可观测", group: "能力管理", hint: "OpenAI、Anthropic、Prompt 版本、回退与调用记录", page: "llm" },
   { id: "nav-bmk", label: "Benchmark 评测中心", group: "能力管理", hint: "Gold Set、Recall@K / Precision@K / MRR", page: "benchmark" },
 ];
 

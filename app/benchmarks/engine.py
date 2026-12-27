@@ -209,7 +209,20 @@ class BenchmarkEngine:
             require_approval=False,
         )
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        state = task.get("state", {})
+        messages = state.get("messages", [])
+        upstream = [m for m in messages if m["role"] != "reporter"]
+        report = "\n".join(artifact["content"] for artifact in task.get("artifacts", []))
+        # Inclusion and traceability are observable. They do not score the correctness of opinions.
         return {
+            "roles": list(dict.fromkeys(m["role"] for m in messages)),
+            "upstream_messages": len(upstream),
+            "messages_in_report": sum(
+                bool(m["summary"]) and " ".join(m["summary"].splitlines()) in report for m in upstream
+            ),
+            "challenges": sum(m["kind"] == "challenge" for m in messages),
+            "tool_calls": len(state.get("tool_results", [])),
+            "fallbacks": sum(m["source"] == "fallback" for m in messages),
             "task_id": task.get("id"),
             "status": task.get("status"),
             "events_recorded": len(task.get("events", [])),
