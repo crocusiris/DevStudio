@@ -65,7 +65,9 @@ test("streamed handoffs survive replay, stale snapshots and reload without a sec
 test("task details ignore late responses after switching and poll if the stream fails", async ({ page }) => {
   const legacy = { ...running, id: "old", title: "早期任务", status: "completed" };
   let finish = false;
-  await page.route(/\/api\/tasks\?summary=true$/, route => route.fulfill({ json: [running, legacy] }));
+  await page.route("**/api/tasks/page?*", route => route.fulfill({
+    json: { items: [running, legacy], limit: 20, offset: 0, total: 2, pending_count: 0, pending: [] },
+  }));
   await page.route("**/api/tasks/old", route => route.fulfill({ json: legacy }));
   await page.route("**/api/tasks/task-stream", route => route.fulfill({
     json: finish ? { ...running, status: "completed", events: history } : { ...running, events: history.slice(0, 1) },

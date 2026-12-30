@@ -66,8 +66,12 @@ CREATE TABLE IF NOT EXISTS harness_tasks (
     updated_at TEXT NOT NULL,
     completed_at TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_harness_tasks_status ON harness_tasks(status);
-CREATE INDEX IF NOT EXISTS idx_harness_tasks_project ON harness_tasks(project_id);
+CREATE INDEX IF NOT EXISTS idx_harness_tasks_created ON harness_tasks(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_harness_tasks_status_created ON harness_tasks(status, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_harness_tasks_workspace_created
+    ON harness_tasks(COALESCE(project_id, ''), created_at DESC, id DESC);
+DROP INDEX IF EXISTS idx_harness_tasks_status;
+DROP INDEX IF EXISTS idx_harness_tasks_project;
 
 CREATE TABLE IF NOT EXISTS harness_events (
     id TEXT PRIMARY KEY,
@@ -109,6 +113,8 @@ CREATE TABLE IF NOT EXISTS harness_approvals (
     FOREIGN KEY(task_id) REFERENCES harness_tasks(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_harness_approvals_task ON harness_approvals(task_id);
+CREATE INDEX IF NOT EXISTS idx_harness_approvals_pending
+    ON harness_approvals(created_at DESC, id DESC, task_id) WHERE status = 'pending';
 
 CREATE TABLE IF NOT EXISTS rag_documents (
     id TEXT PRIMARY KEY,

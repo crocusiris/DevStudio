@@ -144,8 +144,27 @@ def list_tasks(
     workflow_type: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     summary: bool = Query(default=False),
+    project_id: str | None = Query(default=None),
 ) -> list[dict[str, Any]]:
-    return get_container().harness.list_tasks(status=status, workflow_type=workflow_type, limit=limit, summary=summary)
+    return get_container().harness.list_tasks(
+        status=status, workflow_type=workflow_type, project_id=project_id, limit=limit, summary=summary
+    )
+
+
+@router.get("/tasks/page")
+def task_page(
+    status: str | None = None,
+    workflow_type: str | None = None,
+    project_id: str | None = None,
+    q: str | None = None,
+    anchor_id: str | None = None,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    return get_container().harness.task_page(
+        status=status, workflow_type=workflow_type, project_id=project_id, q=q,
+        anchor_id=anchor_id, limit=limit, offset=offset,
+    )
 
 
 @router.get("/tasks/{task_id}")

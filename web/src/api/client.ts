@@ -22,6 +22,7 @@ import type {
   SkillApproval,
   SkillRecord,
   SystemStatus,
+  TaskHistoryPage,
   TaskRecord,
   WorkflowDefinition,
   WorkflowRecord,
@@ -58,13 +59,25 @@ export const api = {
   // Tasks & Business Workflows
   startTask: (body: Record<string, unknown>) =>
     request<TaskRecord>("/api/tasks?background=true", { method: "POST", body: JSON.stringify(body) }),
-  listTasks: (params?: { status?: string; workflow_type?: string; summary?: boolean }) => {
+  listTasks: (params?: { status?: string; workflow_type?: string; summary?: boolean; project_id?: string; limit?: number }, signal?: AbortSignal) => {
     const q = new URLSearchParams();
     if (params?.status) q.set("status", params.status);
     if (params?.workflow_type) q.set("workflow_type", params.workflow_type);
     if (params?.summary) q.set("summary", "true");
+    if (params?.project_id !== undefined) q.set("project_id", params.project_id);
+    if (params?.limit !== undefined) q.set("limit", String(params.limit));
     const qs = q.toString();
-    return request<TaskRecord[]>(`/api/tasks${qs ? `?${qs}` : ""}`);
+    return request<TaskRecord[]>(`/api/tasks${qs ? `?${qs}` : ""}`, { signal });
+  },
+  listTaskPage: (params: {
+    status?: string; workflow_type?: string; project_id?: string; q?: string;
+    offset: number; limit: number; anchor_id?: string;
+  }, signal?: AbortSignal) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined) query.set(key, String(value));
+    }
+    return request<TaskHistoryPage>(`/api/tasks/page?${query}`, { signal });
   },
   getTask: (id: string, signal?: AbortSignal) => request<TaskRecord>(`/api/tasks/${encodeURIComponent(id)}`, { signal }),
   decideApproval: (taskId: string, body: { approval_id?: string; decision: "approved" | "rejected"; reviewer: string; comment: string }) =>

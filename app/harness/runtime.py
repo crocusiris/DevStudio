@@ -16,6 +16,41 @@ from app.harness.policy import PolicyEngine
 from app.persistence.db import Database, from_json, get_db, new_id, to_json, utc_now_iso
 
 
+_TASK_SUMMARY_COLUMNS = (
+    "id, project_id, workflow_type, title, actor, status, pending_node, error, created_at, updated_at, completed_at"
+)
+
+
+def _task_summary(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    return {**row, "input": {}, "context": {}, "state": {}, "checkpoint": {}}
+
+
+def _task_filter(
+    project_id: str | None, workflow_type: str | None, status: str | None = None, q: str | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    clauses = []
+    params = []
+    if project_id is not None:
+        # The default workspace has no project. Omit project_id to include all projects.
+        clauses.append("COALESCE(t.project_id, '') = ?")
+        params.append(project_id)
+    if workflow_type:
+        clauses.append("t.workflow_type = ?")
+        params.append(workflow_type)
+    if status:
+        clauses.append("t.status = ?")
+        params.append(status)
+    query = (q or "").strip()
+    if query:
+        # instr treats '%' and '_' literally, including in task IDs.
+        clauses.append(
+            "(instr(lower(t.title), lower(?)) OR instr(lower(t.id), lower(?)) OR instr(lower(t.actor), lower(?)))"
+        )
+        params.extend((query, query, query))
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, tuple(params)
+
+
 class _ExecutionLock:
     def __init__(self, db_path: Path, task_id: str) -> None:
         key = hashlib.sha256(task_id.encode()).hexdigest()[:32]
@@ -461,48 +496,72 @@ class HarnessRuntime:
         workflow_type: str | None = None,
         limit: int = 50,
         summary: bool = False,
+        project_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        clauses = []
-        params: list[Any] = []
-        if status:
-            clauses.append("status = ?")
-            params.append(status)
-        if workflow_type:
-            clauses.append("workflow_type = ?")
-            params.append(workflow_type)
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(limit)
-        columns = (
-            "id, project_id, workflow_type, title, actor, status, pending_node, error, created_at, updated_at, completed_at"
-            if summary
-            else "*"
-        )
+        where, params = _task_filter(project_id, workflow_type, status)
+        columns = _TASK_SUMMARY_COLUMNS if summary else "*"
         rows = self.db.fetchall(
-            f"SELECT {columns} FROM harness_tasks {where} ORDER BY created_at DESC LIMIT ?",
-            tuple(params),
+            f"SELECT {columns} FROM harness_tasks t {where} ORDER BY created_at DESC, id DESC LIMIT ?",
+            (*params, limit),
         )
         if summary:
-            return [
-                {
-                    "id": row["id"],
-                    "project_id": row["project_id"],
-                    "workflow_type": row["workflow_type"],
-                    "title": row["title"],
-                    "actor": row["actor"],
-                    "status": row["status"],
-                    "input": {},
-                    "context": {},
-                    "state": {},
-                    "checkpoint": {},
-                    "pending_node": row["pending_node"],
-                    "error": row["error"],
-                    "created_at": row["created_at"],
-                    "updated_at": row["updated_at"],
-                    "completed_at": row["completed_at"],
-                }
-                for row in rows
-            ]
+            return [_task_summary(row) for row in rows]
         return [self._format_task(r, include_relations=False) for r in rows]
+
+    def task_page(
+        self,
+        *,
+        status: str | None = None,
+        workflow_type: str | None = None,
+        project_id: str | None = None,
+        q: str | None = None,
+        anchor_id: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        where, params = _task_filter(project_id, workflow_type, status, q)
+        tasks = f"FROM harness_tasks t {where}"
+        # Pending approvals stay visible across task status tabs.
+        scope, scope_params = _task_filter(project_id, workflow_type, q=q)
+        approvals = (
+            "FROM harness_approvals a JOIN harness_tasks t ON t.id = a.task_id "
+            f"AND a.status = 'pending' {scope}"
+        )
+        with self.db.transaction() as conn:
+            # sqlite3 does not implicitly start a transaction for SELECTs.
+            conn.execute("BEGIN")
+            total = conn.execute(f"SELECT COUNT(*) {tasks}", params).fetchone()[0]
+            if anchor_id:
+                filtered = f"{tasks} AND" if where else f"{tasks} WHERE"
+                anchor = conn.execute(
+                    f"SELECT t.created_at {filtered} t.id = ?", (*params, anchor_id)
+                ).fetchone()
+                if anchor:
+                    newer = conn.execute(
+                        f"SELECT COUNT(*) {filtered} (t.created_at, t.id) > (?, ?)",
+                        (*params, anchor["created_at"], anchor_id),
+                    ).fetchone()[0]
+                    offset = newer // limit * limit
+            if offset >= total:
+                offset = max(total - 1, 0) // limit * limit
+            rows = conn.execute(
+                f"SELECT {_TASK_SUMMARY_COLUMNS} {tasks} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            pending_count = conn.execute(f"SELECT COUNT(*) {approvals}", scope_params).fetchone()[0]
+            pending = conn.execute(
+                f"SELECT a.id, a.task_id, a.node_name, a.reason, t.title, t.project_id {approvals} "
+                "ORDER BY a.created_at DESC, a.id DESC LIMIT 4",
+                scope_params,
+            ).fetchall()
+        return {
+            "items": [_task_summary(row) for row in rows],
+            "offset": offset,
+            "limit": limit,
+            "total": total,
+            "pending_count": pending_count,
+            "pending": [dict(row) for row in pending],
+        }
 
     def list_approvals(self, task_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
         clauses = []

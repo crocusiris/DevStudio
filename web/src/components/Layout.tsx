@@ -64,14 +64,17 @@ export function Layout({ activePage, onSelectPage, onOpenPalette, status, offlin
             {small ? <hr className="mx-2 !mb-3 border-zinc-200" /> :
               <div className="px-3 pb-1.5 text-xs font-medium tracking-wider text-zinc-500">{group.label}</div>}
             {group.items.map(({ id, icon: Icon, label }) => (
-              <button key={id} className="rail-link" title={small ? label : undefined} aria-label={label}
-                aria-current={activePage === id ? "page" : undefined}
-                onClick={() => { drawer.current?.close(); onSelectPage(id); }}>
-                <Icon size={18} aria-hidden />
-                {!small && label}
+              <div key={id} className="relative">
+                <button className="rail-link" title={small ? label : undefined} aria-label={label}
+                  aria-description={id === "tasks" && waiting > 0 ? `${waiting} 个待审批` : undefined}
+                  aria-current={activePage === id ? "page" : undefined}
+                  onClick={() => { drawer.current?.close(); onSelectPage(id); }}>
+                  <Icon size={18} aria-hidden />
+                  {!small && label}
+                </button>
                 {!small && id === "tasks" && waiting > 0 &&
-                  <span className="ml-auto rounded-md bg-brand-100 px-1.5 text-xs leading-5 text-brand-700">{waiting}</span>}
-              </button>
+                  <span aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md bg-brand-100 px-1.5 text-xs font-medium leading-5 text-brand-700">{waiting}</span>}
+              </div>
             ))}
           </nav>
         ))}

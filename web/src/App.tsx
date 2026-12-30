@@ -20,8 +20,8 @@ export default function App() {
   const [savedTask] = useState(readRunningTask);
   const [activePage, setActivePage] = useState<PageId>("workspace");
   const [activeWorkflow, setActiveWorkflow] = useState<BusinessWorkflowType>(savedTask?.workflow ?? "pr_review");
-  const [selectedTask, setSelectedTask] = useState<string | null>(null);
-  const [projectId, setProjectId] = useState(savedTask?.projectId ?? "");
+  const [taskLink, setTaskLink] = useState<{ initialId?: string; initialProjectId: string } | null>(null);
+  const [projectId, setProjectId] = useState(savedTask?.projectId);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -51,7 +51,7 @@ export default function App() {
   }, []);
 
   const navigate = (page: PageId, workflow?: BusinessWorkflowType) => {
-    setSelectedTask(null);
+    setTaskLink(null);
     setActivePage(page);
     if (workflow) setActiveWorkflow(workflow);
   };
@@ -66,14 +66,14 @@ export default function App() {
             projectId={projectId}
             onProjectChange={setProjectId}
             onOpenTasks={(id) => {
-              setSelectedTask(id ?? null);
+              setTaskLink({ initialId: id, initialProjectId: projectId ?? "" });
               setActivePage("tasks");
             }}
             onRefreshStatus={refreshStatus}
           />
         );
       case "tasks":
-        return <TasksPage initialId={selectedTask} onRefreshStatus={refreshStatus} />;
+        return <TasksPage key={taskLink ? "workspace" : "all"} {...taskLink} onRefreshStatus={refreshStatus} />;
       case "workflows":
         return <WorkflowCanvasPage onRefreshStatus={refreshStatus} />;
       case "rag":

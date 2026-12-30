@@ -1,19 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, Copy, FolderGit2, GitPullRequest,
+  ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, FolderGit2, GitPullRequest,
   History, Inbox, Loader2, Network, Play, Plus, Send, SlidersHorizontal, X,
 } from "lucide-react";
 import { AgentCollaboration } from "../components/AgentCollaboration";
+import { TaskArtifacts } from "../components/TaskArtifacts";
 import { forgetRunningTask, isRunning, readRunningTask, rememberRunningTask, useLiveTask } from "../hooks/useLiveTask";
 import { DiffEditor } from "../components/DiffEditor";
 import { WorkflowArt } from "../components/WorkflowArt";
 import { api } from "../api/client";
-import type { BusinessWorkflowType, HarnessArtifact, ProjectRecord, TaskRecord } from "../types/api";
+import type { BusinessWorkflowType, ProjectRecord, TaskRecord } from "../types/api";
 
 interface WorkspacePageProps {
   activeWorkflow: BusinessWorkflowType;
   onWorkflowChange: (workflow: BusinessWorkflowType) => void;
-  projectId: string;
+  projectId?: string;
   onProjectChange: (projectId: string) => void;
   onOpenTasks: (taskId?: string) => void;
   onRefreshStatus: () => void;
@@ -69,11 +70,12 @@ const displayValue = (value: unknown): string => {
 export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   activeWorkflow,
   onWorkflowChange,
-  projectId,
+  projectId: initialProject,
   onProjectChange,
   onOpenTasks,
   onRefreshStatus,
 }) => {
+  const projectId = initialProject ?? "";
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const registerDialog = useRef<HTMLDialogElement>(null);
   const [registerError, setRegisterError] = useState("");
@@ -99,14 +101,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [task, setTask] = useState<TaskRecord | null>(null);
   const [restoring, setRestoring] = useState(false);
   const context = useRef(0);
-  const recentRequest = useRef(0);
+  const [projectsReady, setProjectsReady] = useState(false);
+  const [recentVersion, setRecentVersion] = useState(0);
   const [recent, setRecent] = useState<TaskRecord[] | null>(null);
   const [reviewer, setReviewer] = useState("tech-lead");
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [copiedArtifact, setCopiedArtifact] = useState<string | null>(null);
   const [coachQuestion, setCoachQuestion] = useState("这个项目的核心请求链路是怎样的？");
   const [coachTurns, setCoachTurns] = useState<CoachTurn[]>([]);
   const [coachBusy, setCoachBusy] = useState(false);
@@ -114,25 +116,39 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
   const selectedProject = projects.find((project) => project.id === projectId);
 
-  const loadRecent = () => {
-    const seq = ++recentRequest.current;
-    setRecentError(false);
-    api.listTasks({ summary: true })
-      .then(items => { if (recentRequest.current === seq) setRecent(items.slice(0, 6)); })
-      .catch(() => { if (recentRequest.current === seq) setRecentError(true); });
-  };
+  const pendingApproval = task?.approvals?.find(approval => approval.status === "pending");
+  const loadRecent = () => setRecentVersion(version => version + 1);
 
   useEffect(() => {
+    setComment("");
+  }, [pendingApproval?.id]);
+
+  useEffect(() => {
+    if (!projectsReady) return;
+    const controller = new AbortController();
+    setRecentError(false);
+    api.listTasks({ summary: true, limit: 6, project_id: projectId }, controller.signal)
+      .then(items => { if (!controller.signal.aborted) setRecent(items); })
+      .catch(() => { if (!controller.signal.aborted) setRecentError(true); });
+    return () => controller.abort();
+  }, [projectId, projectsReady, recentVersion]);
+
+  useEffect(() => {
+    let disposed = false;
     api.listProjects()
       .then((items) => {
+        if (disposed) return;
         setProjects(items);
-        if (!projectId) {
+        if (initialProject === undefined) {
           const workspace = items.find((item) => item.name.includes("Current Workspace")) ?? items[0];
-          if (workspace) onProjectChange(workspace.id);
+          onProjectChange(workspace?.id ?? "");
         }
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "项目加载失败"));
-    loadRecent();
+      .catch((reason: unknown) => {
+        if (!disposed) setError(reason instanceof Error ? reason.message : "项目加载失败");
+      })
+      .finally(() => { if (!disposed) setProjectsReady(true); });
+    return () => { disposed = true; };
   }, []);
 
   useEffect(() => {
@@ -174,6 +190,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   });
 
   useEffect(() => {
+    setRecent(null);
     setBase(selectedProject?.name.includes("Current Workspace") ? "main" : selectedProject?.default_branch || "main");
     setTarget("HEAD");
     setDiffText("");
@@ -259,16 +276,15 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   };
 
   const decideApproval = async (decision: "approved" | "rejected") => {
-    if (!task) return;
+    if (!task || !pendingApproval) return;
     setBusy(true);
     setError(null);
     try {
       const updated = await api.decideApproval(task.id, {
-        approval_id: task.approvals?.find(a => a.status === "pending")?.id,
+        approval_id: pendingApproval.id,
         decision, reviewer, comment,
       });
       setTask(current => current?.id === updated.id ? updated : current);
-      setComment("");
       setNotice(decision === "approved" ? "审批通过，任务已恢复执行" : "已拒绝并终止当前任务");
       onRefreshStatus();
       loadRecent();
@@ -294,12 +310,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     } finally {
       setBusy(false);
     }
-  };
-
-  const copyArtifact = async (artifact: HarnessArtifact) => {
-    await navigator.clipboard.writeText(artifact.content);
-    setCopiedArtifact(artifact.id);
-    window.setTimeout(() => setCopiedArtifact(null), 1500);
   };
 
   const askCoach = async (questionOverride?: string) => {
@@ -465,14 +475,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           {task.status === "waiting_approval" && (
             <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
               <div className="text-sm font-semibold text-amber-900">下一步：人工审批</div>
-              <p className="mt-1 text-sm text-amber-800">{task.approvals?.find((approval) => approval.status === "pending")?.reason || "高风险节点等待确认后才会生成报告。"}</p>
+              <p className="mt-1 text-sm text-amber-800">{pendingApproval?.reason || "高风险节点等待确认后才会生成报告。"}</p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                <input className="input-field" value={reviewer} onChange={(event) => setReviewer(event.target.value)} placeholder="审核人" />
-                <input className="input-field" value={comment} onChange={(event) => setComment(event.target.value)} placeholder="审核意见" />
+                <input className="input-field" value={reviewer} disabled={busy} onChange={(event) => setReviewer(event.target.value)} aria-label="审核人" placeholder="审核人" />
+                <input className="input-field" value={comment} disabled={busy} onChange={(event) => setComment(event.target.value)} aria-label="审核意见" placeholder="审核意见" />
               </div>
               <div className="mt-3 flex gap-2">
-                <button type="button" className="btn-primary" disabled={busy} onClick={() => void decideApproval("approved")}>批准并继续</button>
-                <button type="button" className="btn-secondary" disabled={busy} onClick={() => void decideApproval("rejected")}>拒绝</button>
+                <button type="button" className="btn-primary" disabled={busy || !pendingApproval} onClick={() => void decideApproval("approved")}>批准并继续</button>
+                <button type="button" className="btn-secondary" disabled={busy || !pendingApproval} onClick={() => void decideApproval("rejected")}>拒绝</button>
               </div>
             </div>
           )}
@@ -484,22 +494,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             </button>
           )}
 
-          <div className="space-y-3">
-            {(task.artifacts ?? []).map((artifact) => (
-              <article key={artifact.id} className="overflow-hidden rounded-2xl border border-zinc-200">
-                <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-zinc-800">{artifact.title}</div>
-                    <div className="text-xs text-zinc-500">{artifact.artifact_type}</div>
-                  </div>
-                  <button type="button" className="btn-ghost !p-1.5" onClick={() => void copyArtifact(artifact)} aria-label="复制产物">
-                    {copiedArtifact === artifact.id ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  </button>
-                </div>
-                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-xs leading-relaxed text-zinc-600">{artifact.content}</pre>
-              </article>
-            ))}
-          </div>
+          {!!task.artifacts?.length && <TaskArtifacts key={`artifacts-${task.id}`} artifacts={task.artifacts} />}
 
           <button type="button" className="text-sm font-medium text-zinc-600" onClick={() => setEventsOpen((open) => !open)}>
             {eventsOpen ? "收起事件记录" : `查看事件记录（${task.events?.length ?? 0}）`}

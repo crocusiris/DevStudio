@@ -135,6 +135,16 @@ export interface TaskRecord {
   completed_at?: string | null;
 }
 
+export interface TaskHistoryPage {
+  items: TaskRecord[];
+  total: number;
+  offset: number;
+  limit: number;
+  pending_count: number;
+  pending: Array<Pick<HarnessApproval, "id" | "task_id" | "node_name" | "reason">
+    & Pick<TaskRecord, "title" | "project_id">>;
+}
+
 export interface WorkflowNode {
   id: string;
   type:

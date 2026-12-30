@@ -110,7 +110,7 @@ test("onboarding and governance can finish without approval", async ({ page }) =
 
   await page.getByRole("radio", { name: /架构与技术债治理/ }).click();
   await page.getByRole("button", { name: "开始治理分析" }).click();
-  await expect(page.getByRole("heading", { name: "架构与技术债治理" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "架构与技术债治理", exact: true })).toBeVisible();
   await expect(page.locator("section").filter({ hasText: "在任务页打开" }).getByText("已完成")).toBeVisible();
   await expect(page.locator("article").getByText("未评估").first()).toBeVisible();
 });
